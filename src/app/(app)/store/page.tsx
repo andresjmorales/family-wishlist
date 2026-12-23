@@ -101,7 +101,7 @@ function Take({ claimId, team }: { claimId: string; team: string[] }) {
   return (
     <div className="row">
       <GiveAs team={team} solo={solo} onChange={setSolo} />
-      <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, withUnit: !solo })}>{solo ? "I'll take it" : "We'll take it"}</button>
+      <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, withUnit: !solo })}>Take it</button>
     </div>
   );
 }

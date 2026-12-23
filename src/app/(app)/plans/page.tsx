@@ -81,7 +81,7 @@ export default function Plans() {
           })}
         </section>
       ))}
-      {total > 0 && <p className="muted">About {money(total)} in listed prices, not counting anything you&apos;re only thinking about.</p>}
+      {total > 0 && <p className="muted">About {money(total)} in listed prices, not counting the maybes.</p>}
 
       {ahead.length > 0 && (
         <section className="stack">
