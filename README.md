@@ -1,3 +1,5 @@
+<img src="public/icon-192.png" width="96" alt="">
+
 # Family Wishlist
 
 One place for everyone's wishlists, instead of a pile of docs and a group chat for every combination of people.
