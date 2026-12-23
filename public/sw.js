@@ -5,7 +5,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (e) => {
   const n = e.data ? e.data.json() : {};
-  e.waitUntil(self.registration.showNotification(n.title || "Family Wishlist", {
+  e.waitUntil(self.registration.showNotification(n.title || "Hushlist", {
     body: n.body || "Something changed.",
     icon: "/icon-192.png",
     badge: "/badge.png",

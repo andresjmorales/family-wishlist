@@ -3,8 +3,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ code: stri
   return Response.json(
     {
       id: "/",
-      name: "Family Wishlist",
-      short_name: "Wishlist",
+      name: "Hushlist",
+      short_name: "Hushlist",
       start_url: `/open/${encodeURIComponent(code)}`,
       scope: "/",
       display: "standalone",
