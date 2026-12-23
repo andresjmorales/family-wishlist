@@ -28,6 +28,8 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
   const forMe = initial.includes(s.me);
   const myUnit = us(s);
   const [recipients, setRecipients] = useState(initial);
+  // They got here from someone's page, so it's only a question if they want it to be.
+  const [picking, setPicking] = useState(false);
   const [kind, setKind] = useState<"wish" | "idea">(item?.kind ?? (forMe ? "wish" : "idea"));
   const [audiencePick, setAudience] = useState(item?.audience ?? "family");
   const [title, setTitle] = useState(item?.title ?? "");
@@ -117,7 +119,9 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
         <label className="field">Notes<textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Size, color, which one exactly" maxLength={1000} /></label>
         {kind === "wish" && <label className="check"><input type="checkbox" checked={favorite} onChange={(e) => setFavorite(e.target.checked)} />This is a favorite</label>}
 
-        {!forMe && <PickPeople legend="Who's it for?" value={recipients} onChange={setRecipients} without={[s.me]} hint="Pick two people for a shared gift." />}
+        {!forMe && (picking
+          ? <PickPeople legend="Who's it for?" value={recipients} onChange={setRecipients} without={[s.me]} hint="Pick two people for a shared gift." />
+          : <div><button type="button" className="btn sm" onClick={() => setPicking(true)}>{item || initial.length > 1 ? "Change who it's for" : "It's for someone else too"}</button></div>)}
 
         {kind === "idea" && !forMe && (
           <fieldset>
