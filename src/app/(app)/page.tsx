@@ -6,11 +6,13 @@ import { Swatch, Swatches } from "@/components/bits";
 import { InviteAnswer } from "@/components/gift";
 import { useFamily } from "@/components/family";
 import { PasteForm } from "@/components/item-form";
+import { MemberForm, PinForm } from "@/components/person-forms";
 import { byId, current, forPath, giftName, giversIn, isFirm, isTaken, label, us } from "@/lib/people";
 
 export default function Home() {
   const { s } = useFamily();
   const [pasting, setPasting] = useState(false);
+  const [form, setForm] = useState<"details" | "pin" | null>(null);
   const [tip, setTip] = useState(false);
   useEffect(() => setTip(!localStorage.getItem("fw-device-tip")), []);
   const hideTip = () => { localStorage.setItem("fw-device-tip", "1"); setTip(false); };
@@ -47,7 +49,7 @@ export default function Home() {
       {alone && (
         <div className="nudge spread">
           <p className="grow">It&apos;s just you so far. Add everyone&apos;s names, then send them the family link.</p>
-          <Link className="btn primary" href="/people">Add your family</Link>
+          <Link className="btn primary" href="/people#add">Add your family</Link>
         </div>
       )}
       {myWishes === 0 && (
@@ -65,7 +67,10 @@ export default function Home() {
             {!me.address && "Add your address so people know where to ship things. "}
             {!me.hasPin && "Set a PIN if you'd rather nobody opened the app as you."}
           </p>
-          <Link className="btn sm" href="/people">Finish your details</Link>
+          <div className="row">
+            {!me.address && <button className="btn sm" onClick={() => setForm("details")}>Add your address</button>}
+            {!me.hasPin && <button className="btn sm" onClick={() => setForm("pin")}>Set a PIN</button>}
+          </div>
         </div>
       )}
 
@@ -73,7 +78,7 @@ export default function Home() {
         <div className="nudge spread">
           <p className="grow small">Want this on your phone, with notifications when someone writes or asks you to go in on a gift?</p>
           <div className="row">
-            <Link className="btn sm" href="/people" onClick={hideTip}>Set it up</Link>
+            <Link className="btn sm" href="/people#device" onClick={hideTip}>Set it up</Link>
             <button className="btn quiet sm" onClick={hideTip}>No thanks</button>
           </div>
         </div>
@@ -109,6 +114,8 @@ export default function Home() {
           </div>
         </section>
       )}
+      {form === "details" && <MemberForm m={me} onClose={() => setForm(null)} />}
+      {form === "pin" && <PinForm onClose={() => setForm(null)} />}
       {pasting && <PasteForm recipients={[s.me]} onClose={() => setPasting(false)} />}
     </div>
   );

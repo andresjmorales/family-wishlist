@@ -1,7 +1,7 @@
 // What the browser gets. Built per viewer in src/server/state.ts.
 
 export type Status = "thinking" | "committed" | "purchased" | "given";
-export type Delivery = "wrap" | "printout";
+export type Delivery = "wrap" | "ship" | "printout"; // in person, shipped before the day, card on the day
 export type RoomKind = "sans" | "dm";
 
 export interface Member {
@@ -10,7 +10,7 @@ export interface Member {
   unitId: string | null;
   wrap: number;
   address: string;
-  homeFrom: string | null; // YYYY-MM-DD
+  homeFrom: string | null; // prefers deliveries from this day on, YYYY-MM-DD
   about: string; // the notes at the top of their wishlist
   hasPin: boolean;
   isOrganizer: boolean;

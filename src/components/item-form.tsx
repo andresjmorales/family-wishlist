@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { label, us } from "@/lib/people";
 import { parseList, richTextToLines, settle, type ParsedEntry, type ParsedItem, type ParsedLine, type Under } from "@/lib/parse-list";
 import type { Delivery, Item, Option, Status } from "@/lib/types";
-import { Dialog, Linked, Picture, PickPeople } from "./bits";
+import { Dialog, HowGiven, Linked, Picture, PickPeople } from "./bits";
 import { call, useFamily } from "./family";
 import { isUpload, pictureIn, shrink } from "@/lib/shrink";
 
@@ -159,7 +159,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
               </select>
             </label>
             {status && audience !== "me" && givingUnit.length > 1 && <label className="check"><input type="checkbox" checked={withUnit} onChange={(e) => setWithUnit(e.target.checked)} />From {label(s, givingUnit)} together</label>}
-            {status && <label className="check"><input type="checkbox" checked={delivery === "printout"} onChange={(e) => setDelivery(e.target.checked ? "printout" : "wrap")} />Give a printed card now, ship the gift to them later</label>}
+            {status && <HowGiven value={delivery} onChange={setDelivery} name="how" to={recipients} />}
           </>
         )}
         <button className="btn primary" disabled={busy || uploading || recipients.length === 0}>{uploading ? "Adding the picture…" : item ? "Save changes" : "Add it"}</button>

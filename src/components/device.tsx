@@ -88,7 +88,7 @@ export function ThisDevice() {
 
   const needsHomeScreen = env?.apple && !env.installed;
   return (
-    <section className="card stack">
+    <section id="device" className="card stack">
       <h2>On this device</h2>
       {needsHomeScreen ? (
         <p>To use this like an app and get notifications, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open it from there and come back to this page.</p>
