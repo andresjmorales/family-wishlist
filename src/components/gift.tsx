@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { byId, current, freeOptions, giftName, giversIn, holdDelivery, isFirm, isTaken, label, liveOptions, money, shortDate, us } from "@/lib/people";
+import { byId, current, freeOptions, giftName, giversIn, isFirm, isTaken, label, liveOptions, money, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { Confirm, GiveAs, HowGiven, Linked, Picture, Swatches, Swatch } from "./bits";
+import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Picture, Swatches, Swatch } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
@@ -174,7 +174,7 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
           {item.isCard && claim.amount !== null && <b>{money(claim.amount)}</b>}
           {item.options.filter((o) => claim.optionIds.includes(o.id)).map((o) => <span key={o.id} className={`chip${o.withdrawn ? " hot" : " picked"}`}>{o.title}{o.withdrawn && ", since taken off the list"}</span>)}
           {claim.optionIds.length === 0 && liveOptions(item).length > 1 && <span className="small muted">Not sure which one yet</span>}
-          {claim.delivery === "printout" && <span className="chip">Card now, ship later</span>}
+          <DeliveryChip claim={claim} />
           {claim.inStore && <span className="chip hot">In the store</span>}
           {claim.openToJoin && <span className="chip hot">Room for more people</span>}
         </div>
@@ -219,7 +219,6 @@ function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
   const teamIn = us(s).filter((m) => inIds.includes(m));
-  const later = item.recipients.map((r) => byId(s, r)!).filter((m) => m && holdDelivery(m));
 
   // Not the ones somebody else has settled on, unless it's ours already.
   const free = freeOptions(item);
@@ -255,9 +254,7 @@ function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
           </select>
         </label>
       )}
-      <HowGiven value={claim.delivery} name={`how-${claim.id}`} disabled={busy} onChange={(delivery) => edit({ delivery })}>
-        {later.map((m) => <small key={m.id} style={{ display: "block" }}>{m.name} prefers delivery on or after {shortDate(m.homeFrom!)}.</small>)}
-      </HowGiven>
+      <HowGiven value={claim.delivery} name={`how-${claim.id}`} disabled={busy} onChange={(delivery) => edit({ delivery })} to={item.recipients} />
       <fieldset>
         <legend>Go in together</legend>
         <div className="row">

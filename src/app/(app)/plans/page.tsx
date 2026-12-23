@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Swatches } from "@/components/bits";
+import { DeliveryChip, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle, STATUS, StatusChip } from "@/components/gift";
 import { byId, cost, current, forPath, giftName, giversIn, holdDelivery, isFirm, label, money, shortDate, us } from "@/lib/people";
@@ -31,7 +31,9 @@ export default function Plans() {
   const covered = new Set(withGifts.flatMap((g) => g.ids));
   const none = all.filter((g) => g.ids.length === 1 && !covered.has(g.ids[0])).map((g) => g.ids[0]).filter((id) => whose !== "us" || !team.includes(id) || team.length === 1);
   const total = rows.filter((r) => isFirm(r.claim)).reduce((n, r) => n + (cost(r.item, r.claim) ?? 0), 0);
-  const ship = rows.filter((r) => r.claim.delivery === "printout" && r.claim.status !== "given" && isFirm(r.claim));
+  const toShip = rows.filter((r) => r.claim.status !== "given" && isFirm(r.claim));
+  const ahead = toShip.filter((r) => r.claim.delivery === "ship");
+  const after = toShip.filter((r) => r.claim.delivery === "printout");
 
   return (
     <div className="stack-lg">
@@ -63,7 +65,7 @@ export default function Plans() {
                   <div className="row small muted">
                     {cost(item, claim) !== null && <span>{money(cost(item, claim)!)}</span>}
                     {!justUs && <span>from {label(s, inIds, { you: true }).replace(/^You/, "you")}</span>}
-                    {claim.delivery === "printout" && <span className="chip">Card now, ship later</span>}
+                    <DeliveryChip claim={claim} />
                     {claim.inStore && <span className="chip hot">In the store</span>}
                     {item.withdrawn && <span className="chip hot">Taken off the wishlist</span>}
                     {claim.note && <span>{claim.note}</span>}
@@ -81,28 +83,41 @@ export default function Plans() {
       ))}
       {total > 0 && <p className="muted">About {money(total)} in listed prices, not counting anything you&apos;re only thinking about.</p>}
 
-      {ship.length > 0 && (
+      {ahead.length > 0 && (
+        <section className="stack">
+          <div><h2>Ship ahead</h2><p className="muted small">These need to get there before the day.</p></div>
+          <ToShip rows={ahead} />
+        </section>
+      )}
+      {after.length > 0 && (
         <section className="stack">
           <div className="spread">
             <div><h2>Ship later</h2><p className="muted small">You&apos;re giving a card for these on the day.</p></div>
             <Link className="btn" href="/print">Print the cards</Link>
           </div>
-          <ul className="gifts">
-            {ship.map(({ item, claim }) => (
-              <li key={claim.id} className="gift" style={{ gap: "0.4rem" }}>
-                <div className="spread"><span className="title"><ItemTitle item={item} claim={claim} /></span><StatusChip claim={claim} /></div>
-                {item.recipients.map((r) => byId(s, r)!).map((m) => (
-                  <div key={m.id} className="small">
-                    <b>{m.name}</b>{" "}
-                    {holdDelivery(m) ? <span className="chip hot">Deliver on or after {shortDate(m.homeFrom!)}</span> : m.homeFrom ? <span className="chip purchased">Ready for deliveries</span> : <span className="muted">No preferred delivery date</span>}
-                    <p className="notes">{m.address || <span className="muted">No address yet</span>}</p>
-                  </div>
-                ))}
-              </li>
-            ))}
-          </ul>
+          <ToShip rows={after} />
         </section>
       )}
     </div>
+  );
+}
+
+function ToShip({ rows }: { rows: Row[] }) {
+  const { s } = useFamily();
+  return (
+    <ul className="gifts">
+      {rows.map(({ item, claim }) => (
+        <li key={claim.id} className="gift" style={{ gap: "0.4rem" }}>
+          <div className="spread"><span className="title"><ItemTitle item={item} claim={claim} /></span><StatusChip claim={claim} /></div>
+          {item.recipients.map((r) => byId(s, r)!).map((m) => (
+            <div key={m.id} className="small">
+              <b>{m.name}</b>{" "}
+              {holdDelivery(m) ? <span className="chip hot">Deliver on or after {shortDate(m.homeFrom!)}</span> : m.homeFrom ? <span className="chip purchased">Ready for deliveries</span> : <span className="muted">No preferred delivery date</span>}
+              <p className="notes">{m.address || <span className="muted">No address yet</span>}</p>
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
   );
 }

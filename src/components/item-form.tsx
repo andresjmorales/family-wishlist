@@ -159,7 +159,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
               </select>
             </label>
             {status && audience !== "me" && givingUnit.length > 1 && <label className="check"><input type="checkbox" checked={withUnit} onChange={(e) => setWithUnit(e.target.checked)} />From {label(s, givingUnit)} together</label>}
-            {status && <HowGiven value={delivery} onChange={setDelivery} name="how" />}
+            {status && <HowGiven value={delivery} onChange={setDelivery} name="how" to={recipients} />}
           </>
         )}
         <button className="btn primary" disabled={busy || uploading || recipients.length === 0}>{uploading ? "Adding the picture…" : item ? "Save changes" : "Add it"}</button>

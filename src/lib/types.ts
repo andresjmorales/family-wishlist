@@ -1,7 +1,7 @@
 // What the browser gets. Built per viewer in src/server/state.ts.
 
 export type Status = "thinking" | "committed" | "purchased" | "given";
-export type Delivery = "wrap" | "printout";
+export type Delivery = "wrap" | "ship" | "printout"; // in person, shipped before the day, card on the day
 export type RoomKind = "sans" | "dm";
 
 export interface Member {

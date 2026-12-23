@@ -19,7 +19,7 @@ export default function Print() {
         <Link href="/plans" className="small">Back to gift plans</Link>
         <h1>Cards to hand over</h1>
         <p className="muted">One card per gift that&apos;s being shipped later. Print, cut, and put them under the tree. Four fit on a page.</p>
-        <label className="check"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} />Include gifts I&apos;m handing over in person</label>
+        <label className="check"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} />Include my other gifts too</label>
         {cards.map(({ item, claim }) => (
           <label key={claim.id} className="check"><input type="checkbox" checked={!skip.includes(claim.id)} onChange={(e) => setSkip(e.target.checked ? skip.filter((x) => x !== claim.id) : [...skip, claim.id])} />{giftName(item, claim)}, for {label(s, item.recipients)}</label>
         ))}

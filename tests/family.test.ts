@@ -412,6 +412,25 @@ describe("giving on your own", () => {
   });
 });
 
+describe("how a gift gets there", () => {
+  it("is in person unless someone says otherwise, and never shows to its owner", async () => {
+    await wish("theo", ["theo"], "Tent");
+    await doAs("olive", { type: "claim", itemId: (await item("olive", "Tent"))!.id, status: "committed", withUnit: false });
+    const c = await claimOf("olive", "Tent");
+    expect(c.delivery).toBe("wrap");
+    for (const delivery of ["ship", "printout", "wrap"] as const) {
+      await doAs("olive", { type: "editClaim", claimId: c.id, delivery });
+      expect((await claimOf("juno", "Tent")).delivery).toBe(delivery);
+      expect((await item("theo", "Tent"))!.claims).toBeNull();
+    }
+  });
+
+  it("can be set to ship ahead from the start", async () => {
+    await doAs("olive", { type: "addItems", kind: "idea", recipients: [id("theo")], items: [{ title: "Poster" }], claim: { status: "committed", withUnit: false, delivery: "ship" } });
+    expect((await claimOf("juno", "Poster")).delivery).toBe("ship");
+  });
+});
+
 describe("options and gift cards", () => {
   const slippers = (pick: "one" | "any") => doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Slippers", pick, options: [{ title: "Wool", price: 40 }, { title: "Fleece", price: 30, url: "https://shop.example/c" }] }] });
   const opt = async (n: Name, title: string) => (await item(n, "Slippers"))!.options.find((o) => o.title === title)!.id;

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { byId, current, label } from "@/lib/people";
+import { byId, current, holdDelivery, label, shortDate } from "@/lib/people";
 import { splitLinks } from "@/lib/shop";
-import type { Delivery } from "@/lib/types";
+import type { Claim, Delivery } from "@/lib/types";
 import { useFamily } from "./family";
 
 export function Swatch({ wrap, lg }: { wrap: number; lg?: boolean }) {
@@ -78,17 +78,31 @@ export function GiveAs({ team, solo, onChange }: { team: string[]; solo: boolean
   );
 }
 
+const HOW: Record<Delivery, [string, string]> = {
+  wrap: ["In person", "You'll have it with you when everyone opens gifts."],
+  ship: ["Ship ahead", "For someone who won't be there. It gets shipped to them before the day."],
+  printout: ["Card now, ship later", "They open a printed card on the day, and the gift gets shipped to them."],
+};
+
 /** Gifts are handed over in person unless someone says otherwise. */
-export function HowGiven({ value, onChange, name, disabled, children }: { value: Delivery; onChange: (v: Delivery) => void; name: string; disabled?: boolean; children?: React.ReactNode }) {
+export function HowGiven({ value, onChange, name, disabled, to }: { value: Delivery; onChange: (v: Delivery) => void; name: string; disabled?: boolean; to: string[] }) {
+  const { s } = useFamily();
+  const later = to.map((id) => byId(s, id)).filter((m) => m && holdDelivery(m));
   return (
     <fieldset>
       <legend>How will they get it?</legend>
-      <label className="check"><input type="radio" name={name} checked={value === "wrap"} disabled={disabled} onChange={() => onChange("wrap")} />
-        <span>In person<small style={{ display: "block" }}>You&apos;ll have it with you when everyone opens gifts.</small></span></label>
-      <label className="check"><input type="radio" name={name} checked={value === "printout"} disabled={disabled} onChange={() => onChange("printout")} />
-        <span>Card now, ship later<small style={{ display: "block" }}>They open a printed card on the day, and the gift gets shipped to them.</small>{children}</span></label>
+      {(Object.keys(HOW) as Delivery[]).map((k) => (
+        <label key={k} className="check"><input type="radio" name={name} checked={value === k} disabled={disabled} onChange={() => onChange(k)} />
+          <span>{HOW[k][0]}<small style={{ display: "block" }}>{HOW[k][1]}</small></span></label>
+      ))}
+      {later.map((m) => <p key={m!.id} className="small">For anything shipped, {m!.name} prefers delivery on or after {shortDate(m!.homeFrom!)}.</p>)}
     </fieldset>
   );
+}
+
+/** Says so when a gift isn't simply being handed over. */
+export function DeliveryChip({ claim }: { claim: Claim }) {
+  return claim.delivery === "wrap" ? null : <span className="chip">{HOW[claim.delivery][0]}</span>;
 }
 
 /** Tick-box people picker. */
