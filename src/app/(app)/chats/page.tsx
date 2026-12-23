@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog, PickPeople, Swatches } from "@/components/bits";
 import { useFamily, type RoomRef } from "@/components/family";
 import { RoomView, findRoom, roomTitle, unreadIn } from "@/components/room";
@@ -9,13 +9,19 @@ import { byId, current, sameSet } from "@/lib/people";
 
 export default function Chats() {
   const { s } = useFamily();
-  const [open, setOpen] = useState<RoomRef | null>(null);
-  // Notifications link straight to a conversation.
+  // The open conversation is in the address, so notifications can link to it,
+  // and the phone's back button and the Messages tab both lead to the list.
   const wanted = useSearchParams().get("room");
-  useEffect(() => {
-    const [kind, ids = ""] = wanted?.split(":") ?? [];
-    if (kind === "sans" || kind === "dm") setOpen({ kind, ids: ids.split(",").filter(Boolean) });
-  }, [wanted]);
+  const [kind, ids = ""] = wanted?.split(":") ?? [];
+  const open: RoomRef | null = kind === "sans" || kind === "dm" ? { kind, ids: ids.split(",").filter(Boolean) } : null;
+  const fromList = useRef<string | null>(null);
+  function setOpen(r: RoomRef) {
+    const room = `${r.kind}:${r.ids.join()}`;
+    if (room === wanted) return;
+    fromList.current = open ? null : room;
+    history.pushState(null, "", `/chats?room=${room}`);
+  }
+  const close = () => (fromList.current === wanted ? history.back() : history.replaceState(null, "", "/chats"));
   const [starting, setStarting] = useState<"dm" | "sans" | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
 
@@ -64,7 +70,7 @@ export default function Chats() {
         {dms.length > 0 && <section><h3 style={{ padding: "0 0.6rem 0.3rem" }}>Direct</h3><ul>{dms.map(link)}</ul></section>}
       </div>
       <div className="open">
-        {open ? <RoomView key={open.kind + open.ids.join()} room={open} onClose={() => setOpen(null)} closeLabel="All messages" closeClass="back" />
+        {open ? <RoomView key={open.kind + open.ids.join()} room={open} onClose={close} back="All messages" />
           : <div className="room" style={{ display: "grid", placeItems: "center" }}><p className="muted">Pick a conversation.</p></div>}
       </div>
       {starting && (

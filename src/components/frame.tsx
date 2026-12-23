@@ -72,8 +72,8 @@ export function Frame({ children }: { children: React.ReactNode }) {
             room={dock.room}
             item={dock.item}
             onClose={closeRoom}
-            closeLabel={pinned && !atPinned ? `Back to ${roomTitle(s, pinned)}` : "Close"}
-            closeClass={atPinned ? "closer pinned" : ""}
+            back={pinned && !atPinned ? `Back to ${roomTitle(s, pinned)}` : undefined}
+            closeClass={pinned ? "closer pinned" : ""}
           />
         </aside>
       )}

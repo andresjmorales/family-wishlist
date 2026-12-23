@@ -74,16 +74,6 @@ export default function Home() {
         </div>
       )}
 
-      {tip && !alone && (
-        <div className="nudge spread">
-          <p className="grow small">Want this on your phone, with notifications when someone writes or asks you to go in on a gift?</p>
-          <div className="row">
-            <Link className="btn sm" href="/people#device" onClick={hideTip}>Set it up</Link>
-            <button className="btn quiet sm" onClick={hideTip}>No thanks</button>
-          </div>
-        </div>
-      )}
-
       <section className="stack">
         <h2>Who are you shopping for?</h2>
         <div className="presents">
@@ -113,6 +103,15 @@ export default function Home() {
             {shared.map((ids) => <Link key={ids.join()} className="btn" href={forPath(ids)}><Swatches ids={ids} />{label(s, ids)}</Link>)}
           </div>
         </section>
+      )}
+      {tip && !alone && (
+        <div className="nudge spread">
+          <p className="grow small">Want this on your phone, with notifications when someone writes or asks you to go in on a gift?</p>
+          <div className="row">
+            <Link className="btn sm" href="/people#device" onClick={hideTip}>Set it up</Link>
+            <button className="btn quiet sm" onClick={hideTip}>No thanks</button>
+          </div>
+        </div>
       )}
       {form === "details" && <MemberForm m={me} onClose={() => setForm(null)} />}
       {form === "pin" && <PinForm onClose={() => setForm(null)} />}
