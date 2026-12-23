@@ -1,0 +1,108 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { Swatches } from "@/components/bits";
+import { useFamily } from "@/components/family";
+import { ItemTitle, STATUS, StatusChip } from "@/components/gift";
+import { byId, current, forPath, giversIn, isAway, isFirm, label, money, shortDate, us } from "@/lib/people";
+import type { Claim, Item, Status } from "@/lib/types";
+
+type Row = { item: Item; claim: Claim };
+
+export default function Plans() {
+  const { s, act, busy } = useFamily();
+  const team = us(s);
+  const [whose, setWhose] = useState<"us" | "me" | "all">("us");
+  const rows: Row[] = s.items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim })))
+    .filter(({ claim }) => whose === "all" || giversIn(claim).some((g) => (whose === "me" ? g === s.me : team.includes(g))));
+
+  const groups = new Map<string, { ids: string[]; rows: Row[] }>();
+  for (const m of current(s)) if (m.id !== s.me) groups.set(m.id, { ids: [m.id], rows: [] });
+  for (const r of rows) {
+    const ids = [...r.item.recipients].sort();
+    const key = ids.join();
+    if (!groups.has(key)) groups.set(key, { ids, rows: [] });
+    groups.get(key)!.rows.push(r);
+  }
+  const all = [...groups.values()];
+  const withGifts = all.filter((g) => g.rows.length > 0);
+  // A shared gift for Mom & Dad counts for each of them.
+  const covered = new Set(withGifts.flatMap((g) => g.ids));
+  const none = all.filter((g) => g.ids.length === 1 && !covered.has(g.ids[0])).map((g) => g.ids[0]).filter((id) => whose !== "us" || !team.includes(id) || team.length === 1);
+  const total = rows.filter((r) => isFirm(r.claim)).reduce((n, r) => n + (r.item.price ?? 0), 0);
+  const ship = rows.filter((r) => r.claim.delivery === "printout" && r.claim.status !== "given" && isFirm(r.claim));
+
+  return (
+    <div className="stack-lg">
+      <div className="spread">
+        <h1>Gift plans</h1>
+        <div className="seg" role="group" aria-label="Whose plans">
+          {team.length > 1 && <button aria-pressed={whose === "us"} onClick={() => setWhose("us")}>{label(s, team)}</button>}
+          <button aria-pressed={whose === "me" || (team.length === 1 && whose === "us")} onClick={() => setWhose("me")}>Just me</button>
+          <button aria-pressed={whose === "all"} onClick={() => setWhose("all")}>Everyone</button>
+        </div>
+      </div>
+
+      {rows.length === 0 && <div className="empty"><p>No plans yet. Open someone&apos;s list and claim a gift, or add a surprise of your own.</p><Link className="btn" href="/">Pick someone</Link></div>}
+      {none.length > 0 && rows.length > 0 && <p>Nothing yet for <b>{label(s, none)}</b>.</p>}
+
+      {withGifts.map((g) => (
+        <section key={g.ids.join()} className="card">
+          <div className="spread" style={{ marginBottom: "0.4rem" }}>
+            <h2><Link href={forPath(g.ids)} className="row" style={{ textDecoration: "none" }}><Swatches ids={g.ids} />{label(s, g.ids, { you: true })}</Link></h2>
+          </div>
+          {g.rows.map(({ item, claim }) => {
+            const inIds = giversIn(claim);
+            const amIn = inIds.includes(s.me);
+            const justUs = inIds.every((x) => team.includes(x)) && whose !== "all";
+            return (
+              <div key={claim.id} className="plan-row">
+                <div>
+                  <b><ItemTitle item={item} /></b>
+                  <div className="row small muted">
+                    {item.price !== null && <span>{money(item.price)}</span>}
+                    {!justUs && <span>from {label(s, inIds, { you: true }).replace(/^You/, "you")}</span>}
+                    {claim.delivery === "printout" && <span className="chip">Card now, ship later</span>}
+                    {claim.inStore && <span className="chip hot">In the store</span>}
+                    {item.withdrawn && <span className="chip hot">Taken off the wishlist</span>}
+                    {claim.note && <span>{claim.note}</span>}
+                  </div>
+                </div>
+                {amIn ? (
+                  <select aria-label={`Status of ${item.title}`} value={claim.status} disabled={busy} onChange={(e) => act({ type: "editClaim", claimId: claim.id, status: e.target.value as Status })}>
+                    {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                ) : <StatusChip claim={claim} />}
+              </div>
+            );
+          })}
+        </section>
+      ))}
+      {total > 0 && <p className="muted">About {money(total)} in listed prices, not counting anything you&apos;re only thinking about.</p>}
+
+      {ship.length > 0 && (
+        <section className="stack">
+          <div className="spread">
+            <div><h2>Ship later</h2><p className="muted small">You&apos;re giving a card for these on the day.</p></div>
+            <Link className="btn" href="/print">Print the cards</Link>
+          </div>
+          <ul className="gifts">
+            {ship.map(({ item, claim }) => (
+              <li key={claim.id} className="gift" style={{ gap: "0.4rem" }}>
+                <div className="spread"><span className="title"><ItemTitle item={item} /></span><StatusChip claim={claim} /></div>
+                {item.recipients.map((r) => byId(s, r)!).map((m) => (
+                  <div key={m.id} className="small">
+                    <b>{m.name}</b>{" "}
+                    {isAway(m) ? <span className="chip hot">Order it to arrive after {shortDate(m.homeFrom!)}</span> : m.homeFrom ? <span className="chip purchased">Home now</span> : <span className="muted">No date set for when they&apos;re home</span>}
+                    <p className="notes">{m.address || <span className="muted">No address yet</span>}</p>
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

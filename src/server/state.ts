@@ -1,0 +1,139 @@
+import { db, type Tx } from "./db";
+import { canEnterRoom, canSeeClaims, canSeeItem } from "./visibility";
+import type { Claim, Item, Member, Room, State } from "@/lib/types";
+
+export interface Me {
+  id: string;
+  familyId: string;
+}
+
+export async function currentRev(me: Me): Promise<number> {
+  const [f] = await db()`select rev from wishlist.families where id = ${me.familyId}`;
+  return Number(f.rev);
+}
+
+export async function readState(me: Me): Promise<State> {
+  return (await db().begin("isolation level repeatable read read only", (tx) => loadState(tx, me))) as State;
+}
+
+/** Everything `me` is allowed to know about their family, and nothing else. */
+export async function loadState(tx: Tx, me: Me): Promise<State> {
+  const fid = me.familyId;
+  const [family] = await tx`select name, invite_code, rev from wishlist.families where id = ${fid}`;
+  const units = await tx`select id, name from wishlist.units where family_id = ${fid} order by name`;
+  const memberRows = await tx`
+    select id, name, unit_id, wrap, address, home_from::text as home_from, about,
+           pin_hash is not null as has_pin, is_organizer, archived_at is not null as archived
+    from wishlist.members where family_id = ${fid} order by created_at, name`;
+  const itemRows = await tx`
+    select i.*, coalesce(array_agg(r.member_id::text) filter (where r.member_id is not null), '{}') as recipients
+    from wishlist.items i left join wishlist.item_recipients r on r.item_id = i.id
+    where i.family_id = ${fid} group by i.id order by i.favorite desc, i.sort`;
+  const claimRows = await tx`
+    select c.* from wishlist.claims c join wishlist.items i on i.id = c.item_id
+    where i.family_id = ${fid} order by c.created_at`;
+  const giverRows = await tx`
+    select g.* from wishlist.claim_givers g
+    join wishlist.claims c on c.id = g.claim_id join wishlist.items i on i.id = c.item_id
+    where i.family_id = ${fid}`;
+  const roomRows = await tx`
+    select c.id, c.kind,
+      (select coalesce(array_agg(m.member_id::text), '{}') from wishlist.conversation_members m
+        where m.conversation_id = c.id) as member_ids,
+      (select count(*)::int from wishlist.messages m
+        where m.conversation_id = c.id and m.author_id <> ${me.id}
+          and m.id > coalesce((select last_message_id from wishlist.reads r
+            where r.conversation_id = c.id and r.member_id = ${me.id}), 0)) as unread,
+      l.author_id, l.body, l.created_at as last_at
+    from wishlist.conversations c
+    left join lateral (select * from wishlist.messages m where m.conversation_id = c.id
+      order by m.id desc limit 1) l on true
+    where c.family_id = ${fid} order by l.id desc nulls last`;
+
+  const members: Member[] = memberRows.map((m) => ({
+    id: m.id,
+    name: m.name,
+    unitId: m.unit_id,
+    wrap: m.wrap,
+    address: m.address,
+    homeFrom: m.home_from,
+    about: m.about,
+    hasPin: m.has_pin,
+    isOrganizer: m.is_organizer,
+    archived: m.archived,
+  }));
+  const unitOf = (id: string) => members.find((m) => m.id === id)?.unitId ?? null;
+  const gone = new Set(members.filter((m) => m.archived).map((m) => m.id));
+  const viewer = { id: me.id, unitId: unitOf(me.id) };
+
+  const claimsByItem = new Map<string, Claim[]>();
+  for (const c of claimRows) {
+    const claim: Claim = {
+      id: c.id,
+      status: c.status,
+      delivery: c.delivery,
+      openToJoin: c.open_to_join,
+      inStore: c.in_store,
+      boughtBy: c.bought_by,
+      settled: c.settled,
+      note: c.note,
+      createdAt: c.created_at.toISOString(),
+      givers: giverRows
+        .filter((g) => g.claim_id === c.id)
+        .map((g) => ({ memberId: g.member_id, state: g.state, invitedBy: g.invited_by })),
+    };
+    claimsByItem.set(c.item_id, [...(claimsByItem.get(c.item_id) ?? []), claim]);
+  }
+
+  const items: Item[] = [];
+  for (const i of itemRows) {
+    const claims = claimsByItem.get(i.id) ?? [];
+    const visible = canSeeItem(
+      viewer,
+      {
+        kind: i.kind,
+        audience: i.audience,
+        addedBy: i.added_by,
+        withdrawn: i.withdrawn_at !== null,
+        recipients: i.recipients,
+        participants: claims.flatMap((c) => c.givers.map((g) => g.memberId)),
+      },
+      unitOf,
+    );
+    if (!visible || i.recipients.every((r: string) => gone.has(r))) continue;
+    items.push({
+      id: i.id,
+      kind: i.kind,
+      audience: i.audience,
+      title: i.title,
+      url: i.url,
+      price: i.price === null ? null : Number(i.price),
+      notes: i.notes,
+      favorite: i.favorite,
+      addedBy: i.added_by,
+      withdrawn: i.withdrawn_at !== null,
+      ownerEditedAt: i.owner_edited_at?.toISOString() ?? null,
+      recipients: i.recipients,
+      claims: canSeeClaims(viewer, i as unknown as { recipients: string[] }) ? claims : null,
+    });
+  }
+
+  const rooms: Room[] = roomRows
+    .filter((r) => canEnterRoom(me.id, r.kind, r.member_ids))
+    .map((r) => ({
+      kind: r.kind,
+      memberIds: r.member_ids,
+      unread: r.unread,
+      last: r.author_id ? { authorId: r.author_id, body: r.body, at: r.last_at.toISOString() } : null,
+    }));
+
+  return {
+    rev: Number(family.rev),
+    me: me.id,
+    family: { name: family.name, inviteCode: family.invite_code },
+    members,
+    units: units.map((u) => ({ id: u.id, name: u.name })),
+    items,
+    rooms,
+  };
+}

@@ -1,0 +1,78 @@
+// What the browser gets. Built per viewer in src/server/state.ts.
+
+export type Status = "thinking" | "committed" | "purchased" | "given";
+export type Delivery = "wrap" | "printout";
+export type RoomKind = "sans" | "dm";
+
+export interface Member {
+  id: string;
+  name: string;
+  unitId: string | null;
+  wrap: number;
+  address: string;
+  homeFrom: string | null; // YYYY-MM-DD
+  about: string;
+  hasPin: boolean;
+  isOrganizer: boolean;
+  archived: boolean;
+}
+
+export interface Unit {
+  id: string;
+  name: string;
+}
+
+export interface Claim {
+  id: string;
+  status: Status;
+  delivery: Delivery;
+  openToJoin: boolean;
+  inStore: boolean;
+  boughtBy: string | null;
+  settled: boolean;
+  note: string;
+  createdAt: string;
+  givers: { memberId: string; state: "in" | "invited"; invitedBy: string | null }[];
+}
+
+export interface Item {
+  id: string;
+  kind: "wish" | "idea";
+  audience: "family" | "unit";
+  title: string;
+  url: string | null;
+  price: number | null;
+  notes: string;
+  favorite: boolean;
+  addedBy: string;
+  withdrawn: boolean;
+  ownerEditedAt: string | null;
+  recipients: string[];
+  /** null when the viewer is a recipient: they are never told about claims. */
+  claims: Claim[] | null;
+}
+
+export interface Room {
+  kind: RoomKind;
+  memberIds: string[]; // sans: who is left out. dm: who is in it.
+  unread: number;
+  last: { authorId: string; body: string; at: string } | null;
+}
+
+export interface State {
+  rev: number;
+  me: string;
+  family: { name: string; inviteCode: string };
+  members: Member[];
+  units: Unit[];
+  items: Item[];
+  rooms: Room[];
+}
+
+export interface Message {
+  id: number;
+  authorId: string;
+  body: string;
+  itemId: string | null;
+  at: string;
+}
