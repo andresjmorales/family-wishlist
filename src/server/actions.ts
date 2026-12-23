@@ -4,8 +4,8 @@ import { hashPin, insertMember, newInviteCode, WRAPS } from "./identity";
 import { loadState, type Me } from "./state";
 import { canEnterRoom, canSeeItem, isRecipient, type Viewer, type VisItem } from "./visibility";
 import type { Notice } from "./push";
-import { listNames } from "@/lib/people";
-import type { State } from "@/lib/types";
+import { isFirm, isTaken, listNames } from "@/lib/people";
+import type { Option, State } from "@/lib/types";
 
 const id = z.uuid();
 const ids = z.array(id).max(60).transform((a) => [...new Set(a)]);
@@ -20,6 +20,11 @@ const image = text(2000).regex(/^https:\/\/[^\s"'<>]+$/i, "A picture's address n
 const price = z.number().min(0).max(1_000_000).nullable();
 const status = z.enum(["thinking", "committed", "purchased", "given"]);
 const delivery = z.enum(["wrap", "printout"]);
+const isCard = z.boolean();
+const pick = z.enum(["one", "any"]);
+const options = z.array(z.object({ id: id.optional(), title, url: url.default(null), price: price.default(null), image })).max(20, "That's a lot of options. Keep it to 20.");
+const optionIds = ids;
+const amount = price;
 const pin = z.string().regex(/^\d{4,8}$/, "A PIN is 4 to 8 digits.");
 
 export const Action = z.discriminatedUnion("type", [
@@ -28,14 +33,14 @@ export const Action = z.discriminatedUnion("type", [
     recipients: ids.refine((r) => r.length > 0, "Pick who it's for."),
     kind: z.enum(["wish", "idea"]),
     audience: z.enum(["family", "unit", "me"]).default("family"),
-    items: z.array(z.object({ title, url: url.default(null), price: price.default(null), image, notes: text(1000).default(""), favorite: z.boolean().default(false) })).min(1).max(200),
+    items: z.array(z.object({ title, url: url.default(null), price: price.default(null), image, notes: text(1000).default(""), favorite: z.boolean().default(false), isCard: isCard.default(false), options: options.default([]), pick: pick.default("one") })).min(1).max(200),
     claim: z.object({ status, delivery: delivery.default("wrap"), withUnit: z.boolean() }).nullable().default(null),
   }),
-  z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), audience: z.enum(["family", "unit", "me"]).optional(), recipients: ids.optional() }),
+  z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), isCard: isCard.optional(), options: options.optional(), pick: pick.optional(), audience: z.enum(["family", "unit", "me"]).optional(), recipients: ids.optional() }),
   z.object({ type: z.literal("removeItem"), itemId: id }),
 
-  z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), withUnit: z.boolean(), alongside: z.boolean().default(false) }),
-  z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional() }),
+  z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), withUnit: z.boolean(), alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
+  z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional() }),
   z.object({ type: z.literal("invite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("uninvite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("answerInvite"), claimId: id, yes: z.boolean() }),
@@ -157,11 +162,65 @@ async function putIn(ctx: Ctx, claimId: string, members: string[]) {
       on conflict (claim_id, member_id) do update set state = 'in'`;
 }
 
-async function makeClaim(ctx: Ctx, item: { id: string; recipients: string[] }, c: { status: string; delivery: string; withUnit: boolean }) {
+async function makeClaim(ctx: Ctx, item: { id: string; recipients: string[] }, c: { status: string; delivery: string; withUnit: boolean; optionIds?: string[]; amount?: number | null }) {
   const boughtBy = c.status === "purchased" ? ctx.me.id : null;
-  const [row] = await ctx.tx`insert into wishlist.claims (item_id, status, delivery, bought_by)
-    values (${item.id}, ${c.status}, ${c.delivery}, ${boughtBy}) returning id`;
+  const [row] = await ctx.tx`insert into wishlist.claims (item_id, status, delivery, bought_by, option_ids, amount)
+    values (${item.id}, ${c.status}, ${c.delivery}, ${boughtBy}, ${c.optionIds ?? []}, ${c.amount ?? null}) returning id`;
   await putIn(ctx, row.id, giversFor(ctx, c.withUnit, item.recipients));
+}
+
+/** What's on offer here, and which of it other people have. */
+async function getOffer(ctx: Ctx, itemId: string, exceptClaim: string | null = null) {
+  const [i] = await ctx.tx`select is_card, pick from wishlist.items where id = ${itemId}`;
+  const options = await ctx.tx`select id, title, withdrawn_at from wishlist.item_options where item_id = ${itemId} order by sort`;
+  const claims = await ctx.tx`select c.id, c.status, c.option_ids,
+      (select g.member_id from wishlist.claim_givers g where g.claim_id = c.id and g.state = 'in' limit 1) as by
+    from wishlist.claims c where c.item_id = ${itemId} and c.id is distinct from ${exceptClaim}`;
+  return {
+    isCard: i.is_card as boolean,
+    pick: i.pick as "one" | "any",
+    options: options.map((o): Option => ({ id: o.id, title: o.title, url: null, image: null, price: null, withdrawn: o.withdrawn_at !== null })),
+    claims: claims.map((c) => ({ status: c.status, optionIds: c.option_ids as string[], by: c.by as string })),
+  };
+}
+type Offer = Awaited<ReturnType<typeof getOffer>>;
+
+function checkPicked(offer: Offer, picked: string[], had: string[] = []) {
+  if (picked.some((p) => !had.includes(p) && !offer.options.some((o) => o.id === p && !o.withdrawn))) throw new UserError("That option isn't on the list any more.", 409);
+  if (offer.pick === "one" && picked.length > 1) throw new UserError("They'd like just one of these.");
+}
+/** Two people buying the same thing is what all of this is meant to prevent. */
+function checkFree(ctx: Ctx, offer: Offer, picked: string[]) {
+  const firm = offer.claims.filter(isFirm);
+  const who = (c?: { by: string }) => ctx.people.get(c?.by ?? "")?.name ?? "Someone";
+  for (const p of picked) {
+    const got = firm.find((c) => c.optionIds.includes(p));
+    if (got) throw new UserError(`${who(got)} already has ${offer.options.find((o) => o.id === p)?.title ?? "that one"}.`, 409, "taken");
+  }
+  if (isTaken(offer)) throw new UserError(`${who(firm[0])} already has this one.`, 409, "taken");
+}
+
+/** Brings the options in line with what was typed. Never says who's getting what. */
+async function saveOptions({ tx }: Ctx, itemId: string, list: z.infer<typeof options>) {
+  const old = await tx`select id from wishlist.item_options where item_id = ${itemId} and withdrawn_at is null`;
+  const kept = new Set<string>();
+  for (const [sort, o] of list.entries()) {
+    if (o.id && !kept.has(o.id) && old.some((x) => x.id === o.id)) {
+      kept.add(o.id);
+      const sameLink = tx`url is not distinct from ${o.url}`;
+      await tx`update wishlist.item_options set sort = ${sort}, title = ${o.title}, price = ${o.price}, url = ${o.url},
+        image = ${o.image !== undefined ? o.image : tx`case when ${sameLink} then image end`},
+        looked_at = ${o.image !== undefined ? tx`now()` : tx`case when ${sameLink} then looked_at end`} where id = ${o.id}`;
+    } else {
+      await tx`insert into wishlist.item_options (item_id, sort, title, url, price, image, looked_at)
+        values (${itemId}, ${sort}, ${o.title}, ${o.url}, ${o.price}, ${o.image ?? null}, ${lookedAt(o.image)})`;
+    }
+  }
+  for (const { id } of old.filter((x) => !kept.has(x.id))) {
+    const [used] = await tx`select 1 from wishlist.claims where item_id = ${itemId} and ${id}::uuid = any(option_ids) limit 1`;
+    if (used) await tx`update wishlist.item_options set withdrawn_at = now() where id = ${id}`;
+    else await tx`delete from wishlist.item_options where id = ${id}`;
+  }
 }
 
 export const roomKey = (kind: string, memberIds: string[]) => `${kind}:${[...memberIds].sort().join(",")}`;
@@ -185,8 +244,9 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (a.recipients.includes(me.id) && (a.kind === "idea" || a.claim)) throw new UserError("You can only add wishes for yourself, not surprises.");
       const audience = a.kind === "wish" ? "family" : a.audience;
       for (const i of a.items) {
-        const [row] = await tx`insert into wishlist.items (family_id, kind, audience, title, url, price, image, looked_at, notes, favorite, added_by)
-          values (${familyId}, ${a.kind}, ${audience}, ${i.title}, ${i.url}, ${i.price}, ${i.image ?? null}, ${lookedAt(i.image)}, ${i.notes}, ${i.favorite}, ${me.id}) returning id`;
+        const [row] = await tx`insert into wishlist.items (family_id, kind, audience, title, url, price, image, looked_at, notes, favorite, added_by, is_card, pick)
+          values (${familyId}, ${a.kind}, ${audience}, ${i.title}, ${i.url}, ${i.price}, ${i.image ?? null}, ${lookedAt(i.image)}, ${i.notes}, ${i.favorite}, ${me.id}, ${i.isCard}, ${i.pick}) returning id`;
+        if (!i.isCard) await saveOptions(ctx, row.id, i.options);
         for (const r of a.recipients) await tx`insert into wishlist.item_recipients (item_id, member_id) values (${row.id}, ${r})`;
         // Counting my partner in would show it to them.
         if (a.claim) await makeClaim(ctx, { id: row.id, recipients: a.recipients }, { ...a.claim, withUnit: a.claim.withUnit && audience !== "me" });
@@ -202,7 +262,9 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         image = ${a.image !== undefined ? a.image : tx`case when ${sameLink} then image end`},
         looked_at = ${a.image !== undefined ? tx`now()` : tx`case when ${sameLink} then looked_at end`},
         title = ${a.title}, url = ${a.url}, price = ${a.price}, notes = ${a.notes},
-        favorite = ${a.favorite}, owner_edited_at = ${mine ? tx`now()` : tx`owner_edited_at`} where id = ${item.id}`;
+        favorite = ${a.favorite}, is_card = ${a.isCard ?? tx`is_card`}, pick = ${a.pick ?? tx`pick`}, owner_edited_at = ${mine ? tx`now()` : tx`owner_edited_at`} where id = ${item.id}`;
+      const list = a.isCard ? [] : a.options;
+      if (list) await saveOptions(ctx, item.id, list);
       // Recipients can't change who it's for: any refusal we'd have to give
       // ("Dad is already getting this") would spoil the surprise.
       if (mine) {
@@ -244,14 +306,13 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "claim": {
       const item = await getItem(ctx, a.itemId);
       if (isRecipient(me, item)) throw new UserError("This one's for you. Someone else has to get it.", 403);
-      const existing = await tx`select c.status, g.member_id, g.state from wishlist.claims c
+      const existing = await tx`select g.member_id, g.state from wishlist.claims c
         join wishlist.claim_givers g on g.claim_id = c.id where c.item_id = ${item.id}`;
       if (existing.some((g) => g.member_id === me.id && g.state === "in")) throw new UserError("You're already down for this one.");
-      const taken = existing.find((g) => g.status !== "thinking" && g.state === "in");
-      if (taken && a.status !== "thinking" && !a.alongside) {
-        throw new UserError(`${ctx.people.get(taken.member_id)?.name ?? "Someone"} already has this one.`, 409, "taken");
-      }
-      await makeClaim(ctx, item, a);
+      const offer = await getOffer(ctx, item.id);
+      checkPicked(offer, a.optionIds);
+      if (a.status !== "thinking" && !a.alongside) checkFree(ctx, offer, a.optionIds);
+      await makeClaim(ctx, item, { ...a, amount: offer.isCard ? a.amount : null });
       return;
     }
     case "editClaim": {
@@ -270,7 +331,18 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         boughtBy: a.boughtBy ?? claim.bought_by,
         settled: a.settled ?? claim.settled,
         note: a.note ?? claim.note,
+        optionIds: a.optionIds ?? (claim.option_ids as string[]),
+        amount: a.amount === undefined ? claim.amount : a.amount,
       };
+      if (a.optionIds) {
+        const offer = await getOffer(ctx, item.id, claim.id);
+        checkPicked(offer, a.optionIds, claim.option_ids);
+        const added = a.optionIds.filter((o) => !claim.option_ids.includes(o));
+        if (added.length && isFirm(next)) for (const c of offer.claims.filter(isFirm)) {
+          const clash = added.find((o) => c.optionIds.includes(o));
+          if (clash) throw new UserError(`${ctx.people.get(c.by)?.name ?? "Someone"} already has ${offer.options.find((o) => o.id === clash)?.title ?? "that one"}.`, 409, "taken");
+        }
+      }
       if (a.boughtBy) {
         checkPeople(ctx, [a.boughtBy]);
         if (item.recipients.includes(a.boughtBy)) throw new UserError("They can't have bought their own gift.");
@@ -282,7 +354,8 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       else Object.assign(next, { boughtBy: null, settled: false, store: false });
       if (next.status === "given") next.store = false;
       await tx`update wishlist.claims set status = ${next.status}, delivery = ${next.delivery}, open_to_join = ${next.open},
-        in_store = ${next.store}, bought_by = ${next.boughtBy}, settled = ${next.settled}, note = ${next.note} where id = ${claim.id}`;
+        in_store = ${next.store}, bought_by = ${next.boughtBy}, settled = ${next.settled}, note = ${next.note},
+        option_ids = ${next.optionIds}, amount = ${next.amount} where id = ${claim.id}`;
       if (next.store && !claim.in_store) {
         const shoppers = [...ctx.people.keys()].filter((p) => !item.recipients.includes(p) && stateOf(p) !== "in");
         // A private idea in the store is still only for those who can see it.

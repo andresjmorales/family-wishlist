@@ -12,7 +12,8 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 
 - **No accounts.** Your family opens a private link and taps their name. Anyone can add a PIN.
 - **Surprises stay surprises.** You never see who claimed things on your own list, or that anyone has. If you remove something that's already been bought, the buyer is told and you aren't.
-- **Make your list in the app, or paste one from a Google Doc.** Links come along, and prices and pictures are filled in when the shop shares them. Notes at the top cover the rest, like sizes.
+- **Make your list in the app, or paste one from a Google Doc.** Links, notes and options come along, and prices and pictures are filled in when the shop shares them. Notes at the top cover the rest, like sizes.
+- **Options and gift cards.** List a few you'd be happy with and say whether you want one or more. Gift cards have their own form, and several people can give one.
 - **"Sans" chats.** Every person's page has a chat beside it that everyone *except* them can read. Leave out two people, or message someone directly.
 - **Go in together.** Ask specific people, or let anyone join.
 - **Couples and households** can claim gifts as one, keep private ideas, and be given shared gifts. Either of them can still give on their own.

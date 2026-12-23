@@ -10,6 +10,7 @@ import { readMessages } from "@/server/messages";
 import { fillPictures } from "@/server/pictures";
 import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
+import { cost, giftName, isTaken } from "@/lib/people";
 
 // Olive & Max are a couple; Juno and Theo are siblings; Pat and Robin are the parents.
 type Name = "olive" | "max" | "juno" | "theo" | "pat" | "robin";
@@ -407,5 +408,85 @@ describe("giving on your own", () => {
     await doAs("juno", { type: "editClaim", claimId: c.id, inStore: true });
     await doAs("max", { type: "takeFromStore", claimId: c.id, withUnit: false });
     expect((await claimOf("max", "Tent")).givers.map((g) => g.memberId)).toEqual([id("max")]);
+  });
+});
+
+describe("options and gift cards", () => {
+  const slippers = (pick: "one" | "any") => doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Slippers", pick, options: [{ title: "Wool", price: 40 }, { title: "Fleece", price: 30, url: "https://shop.example/c" }] }] });
+  const opt = async (n: Name, title: string) => (await item(n, "Slippers"))!.options.find((o) => o.title === title)!.id;
+  const take = async (n: Name, titles: string[], more: { status?: "thinking" | "committed"; alongside?: boolean } = {}) =>
+    doAs(n, { type: "claim", itemId: (await item(n, "Slippers"))!.id, status: "committed", withUnit: false, optionIds: await Promise.all(titles.map((t) => opt(n, t))), ...more });
+  const edit = async (n: Name, options: { id?: string; title: string }[]) =>
+    doAs(n, { type: "editItem", itemId: (await item(n, "Slippers"))!.id, title: "Slippers", url: null, price: null, notes: "", favorite: false, options });
+
+  it("either-or: one buyer covers it, and nobody can tell the owner which", async () => {
+    await slippers("one");
+    const before = await item("theo", "Slippers");
+    await expect(take("juno", ["Wool", "Fleece"])).rejects.toThrow(/just one/);
+    await take("juno", ["Wool"]);
+    await expect(take("pat", ["Fleece"])).rejects.toThrow(/already has/);
+    await take("pat", ["Wool"], { status: "thinking" });
+    expect(await item("theo", "Slippers")).toEqual(before);
+  });
+
+  it("one or more: the other option stays up for grabs, but not the same one twice", async () => {
+    await slippers("any");
+    await take("juno", ["Wool"]);
+    expect(isTaken((await item("pat", "Slippers"))!)).toBe(false);
+    await expect(take("pat", ["Wool"])).rejects.toThrow(/Juno already has Wool/);
+    await take("pat", ["Fleece"]);
+    expect(isTaken((await item("olive", "Slippers"))!)).toBe(true);
+    await expect(take("olive", [])).rejects.toThrow(/already has/);
+    const junos = (await item("juno", "Slippers"))!.claims![0];
+    await expect(doAs("juno", { type: "editClaim", claimId: junos.id, optionIds: [await opt("juno", "Fleece")] })).rejects.toThrow(/Pat already has Fleece/);
+  });
+
+  it("keeps room for someone who hasn't decided which", async () => {
+    await slippers("any");
+    await take("juno", []);
+    await take("pat", ["Wool"]);
+    await expect(take("olive", ["Fleece"])).rejects.toThrow(/already has/);
+  });
+
+  it("removing an option someone picked tells them and not the owner", async () => {
+    await slippers("any");
+    await take("juno", ["Wool"]);
+    const [wool, fleece] = (await item("theo", "Slippers"))!.options;
+    await edit("theo", [{ id: fleece.id, title: "Fleece, size 10" }, { title: "Cork" }]);
+    expect((await item("theo", "Slippers"))!.options.map((o) => o.title)).toEqual(["Fleece, size 10", "Cork"]);
+    const seen = (await item("juno", "Slippers"))!;
+    expect(seen.options.find((o) => o.id === wool.id)).toMatchObject({ title: "Wool", withdrawn: true });
+    expect(giftName(seen, seen.claims![0])).toBe("Slippers: Wool");
+    // It can't be picked afresh, and one nobody wanted goes away completely.
+    await expect(doAs("pat", { type: "claim", itemId: seen.id, status: "committed", withUnit: false, optionIds: [wool.id] })).rejects.toThrow(/isn't on the list/);
+    await edit("theo", [{ id: fleece.id, title: "Fleece" }]);
+    expect((await item("juno", "Slippers"))!.options.map((o) => o.title).sort()).toEqual(["Fleece", "Wool"]);
+  });
+
+  it("only takes options from the same gift, and leaves them alone when not mentioned", async () => {
+    await slippers("one");
+    await wish("theo", ["theo"], "Rug");
+    const rug = (await item("juno", "Rug"))!;
+    await expect(doAs("juno", { type: "claim", itemId: rug.id, status: "committed", withUnit: false, optionIds: [await opt("juno", "Wool")] })).rejects.toThrow(/isn't on the list/);
+    await doAs("theo", { type: "editItem", itemId: (await item("theo", "Slippers"))!.id, title: "Slippers", url: null, price: null, notes: "new", favorite: false });
+    expect((await item("theo", "Slippers"))!).toMatchObject({ notes: "new", pick: "one", options: [{ title: "Wool" }, { title: "Fleece" }] });
+  });
+
+  it("looks up a picture for each option", async () => {
+    await slippers("one");
+    await fillPictures(who.theo.familyId, async () => ({ title: null, price: null, image: "https://cdn.example/c.jpg" }));
+    expect((await item("juno", "Slippers"))!.options.map((o) => o.image)).toEqual([null, "https://cdn.example/c.jpg"]);
+  });
+
+  it("lets several people give a gift card, each with their own amount", async () => {
+    await doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Bookshop", isCard: true }] });
+    const itemId = (await item("juno", "Bookshop"))!.id;
+    await doAs("juno", { type: "claim", itemId, status: "committed", withUnit: false, amount: 25 });
+    await doAs("pat", { type: "claim", itemId, status: "purchased", withUnit: true, amount: 40 });
+    const card = (await item("olive", "Bookshop"))!;
+    expect(isTaken(card)).toBe(false);
+    expect(giftName(card)).toBe("Bookshop gift card");
+    expect(card.claims!.map((c) => cost(card, c))).toEqual([25, 40]);
+    expect((await item("theo", "Bookshop"))!.claims).toBeNull();
   });
 });

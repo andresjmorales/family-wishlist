@@ -39,11 +39,11 @@ export function Dialog({ title, onClose, closeLabel = "Close", children }: { tit
 }
 
 /** A picture from a shop. Shops take pictures down, so it bows out if it won't load. */
-export function Picture({ src }: { src: string }) {
+export function Picture({ src, sm }: { src: string; sm?: boolean }) {
   const [broken, setBroken] = useState("");
   if (broken === src) return null;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img className="picture" src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(src)}
+  return <img className={sm ? "picture sm" : "picture"} src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(src)}
     ref={(el) => { if (el?.complete && el.src && !el.naturalWidth) setBroken(src); }} />;
 }
 

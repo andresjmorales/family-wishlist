@@ -1,4 +1,4 @@
-import type { Claim, Item, Member, State } from "./types";
+import type { Claim, Item, Member, Option, State } from "./types";
 
 export const byId = (s: State, id: string): Member | undefined => s.members.find((m) => m.id === id);
 export const current = (s: State) => s.members.filter((m) => !m.archived);
@@ -31,8 +31,35 @@ export function us(s: State): string[] {
 }
 
 export const giversIn = (c: Claim) => c.givers.filter((g) => g.state === "in").map((g) => g.memberId);
-export const isFirm = (c: Claim) => c.status !== "thinking";
-export const isTaken = (i: Item) => (i.claims ?? []).some(isFirm);
+
+type Spoken = Pick<Item, "isCard" | "pick" | "options"> & { claims: Pick<Claim, "status" | "optionIds">[] | null };
+export const isFirm = (c: { status: string }) => c.status !== "thinking";
+export const liveOptions = (i: Pick<Item, "options">) => i.options.filter((o) => !o.withdrawn);
+/** Options nobody has settled on yet. */
+export function freeOptions(i: Spoken): Option[] {
+  const got = new Set((i.claims ?? []).filter(isFirm).flatMap((c) => c.optionIds));
+  return liveOptions(i).filter((o) => !got.has(o.id));
+}
+/** Is there nothing left here for someone else to give? */
+export function isTaken(i: Spoken): boolean {
+  if (i.isCard) return false; // nobody minds two gift cards
+  const firm = (i.claims ?? []).filter(isFirm);
+  if (i.pick === "one" || !liveOptions(i).length) return firm.length > 0;
+  return freeOptions(i).length <= firm.filter((c) => !c.optionIds.length).length;
+}
+
+/** "Bookshop gift card", or "Slippers: Fleece" once someone has picked. */
+export function giftName(i: Item, c?: Claim): string {
+  const name = i.isCard && !/gift ?card/i.test(i.title) ? `${i.title} gift card` : i.title;
+  const picked = c ? i.options.filter((o) => c.optionIds.includes(o.id)) : [];
+  return picked.length ? `${name}: ${listNames(picked.map((o) => o.title))}` : name;
+}
+/** What this giver is spending, as far as anyone knows. */
+export function cost(i: Item, c: Claim): number | null {
+  if (i.isCard) return c.amount ?? i.price;
+  const prices = i.options.filter((o) => c.optionIds.includes(o.id)).map((o) => o.price);
+  return prices.length && prices.every((p) => p !== null) ? prices.reduce((a, b) => a! + b!, 0) : i.price;
+}
 export const mine = (c: Claim, ids: string[]) => giversIn(c).some((g) => ids.includes(g));
 
 export const money = (n: number) =>

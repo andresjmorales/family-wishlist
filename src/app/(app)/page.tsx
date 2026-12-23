@@ -6,7 +6,7 @@ import { Swatch, Swatches } from "@/components/bits";
 import { InviteAnswer } from "@/components/gift";
 import { useFamily } from "@/components/family";
 import { PasteForm } from "@/components/item-form";
-import { byId, current, forPath, giversIn, isFirm, isTaken, label, us } from "@/lib/people";
+import { byId, current, forPath, giftName, giversIn, isFirm, isTaken, label, us } from "@/lib/people";
 
 export default function Home() {
   const { s } = useFamily();
@@ -34,12 +34,12 @@ export default function Home() {
           <h2>Waiting on you</h2>
           {invites.map(({ i, c }) => (
             <div key={c.id} className="nudge hot stack" style={{ gap: "0.4rem" }}>
-              <p><Link href={forPath(i.recipients)}><b>{i.title}</b></Link> for {label(s, i.recipients)}</p>
+              <p><Link href={forPath(i.recipients)}><b>{giftName(i, c)}</b></Link> for {label(s, i.recipients)}</p>
               <InviteAnswer claim={c} />
             </div>
           ))}
           {withdrawn.map((i) => (
-            <div key={i.id} className="nudge"><p>{label(s, i.recipients)} took <Link href={forPath(i.recipients)}><b>{i.title}</b></Link> off the wishlist after you claimed it.</p></div>
+            <div key={i.id} className="nudge"><p>{label(s, i.recipients)} took <Link href={forPath(i.recipients)}><b>{giftName(i)}</b></Link> off the wishlist after you claimed it.</p></div>
           ))}
         </section>
       )}
