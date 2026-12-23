@@ -1,6 +1,9 @@
 import { db, type Tx } from "./db";
-import { canEnterRoom, canSeeClaims, canSeeItem } from "./visibility";
+import { canEnterRoom, canRestore, canSeeClaims, canSeeItem, type VisItem } from "./visibility";
 import type { Claim, Item, Member, Room, State } from "@/lib/types";
+
+/** How long a removed gift can be put back. */
+export const RESTORE_DAYS = 30;
 
 export interface Me {
   id: string;
@@ -91,21 +94,24 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
   }
 
   const items: Item[] = [];
+  const removed: State["removed"] = [];
   for (const i of itemRows) {
     const claims = claimsByItem.get(i.id) ?? [];
-    const visible = canSeeItem(
-      viewer,
-      {
-        kind: i.kind,
-        audience: i.audience,
-        addedBy: i.added_by,
-        withdrawn: i.withdrawn_at !== null,
-        recipients: i.recipients,
-        participants: claims.flatMap((c) => c.givers.map((g) => g.memberId)),
-      },
-      unitOf,
-    );
-    if (!visible || i.recipients.every((r: string) => gone.has(r))) continue;
+    if (i.recipients.every((r: string) => gone.has(r))) continue;
+    const vis: VisItem = {
+      kind: i.kind,
+      audience: i.audience,
+      addedBy: i.added_by,
+      withdrawn: i.withdrawn_at !== null,
+      removedBy: i.removed_by,
+      recipients: i.recipients,
+      participants: claims.flatMap((c) => c.givers.map((g) => g.memberId)),
+    };
+    const restorable = canRestore(viewer, vis) && Date.now() - i.withdrawn_at.getTime() < RESTORE_DAYS * 86_400_000;
+    if (!canSeeItem(viewer, vis, unitOf)) {
+      if (restorable) removed.push({ id: i.id, title: i.title, isCard: i.is_card, recipients: i.recipients });
+      continue;
+    }
     const giving = canSeeClaims(viewer, i as unknown as { recipients: string[] });
     items.push({
       id: i.id,
@@ -125,6 +131,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       favorite: i.favorite,
       addedBy: i.added_by,
       withdrawn: i.withdrawn_at !== null,
+      canRestore: restorable,
       ownerEditedAt: i.owner_edited_at?.toISOString() ?? null,
       recipients: i.recipients,
       claims: giving ? claims : null,
@@ -147,6 +154,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
     members,
     units: units.map((u) => ({ id: u.id, name: u.name })),
     items,
+    removed,
     rooms,
   };
 }

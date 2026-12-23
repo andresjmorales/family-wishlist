@@ -4,7 +4,7 @@ import { useState } from "react";
 import { byId, current, freeOptions, giftName, giversIn, isAway, isFirm, isTaken, label, liveOptions, money, shortDate, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { GiveAs, Linked, Picture, Swatches, Swatch } from "./bits";
+import { Confirm, GiveAs, Linked, Picture, Swatches, Swatch } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
@@ -62,6 +62,7 @@ function Options({ item, picked, onPick, again }: { item: Item; picked: string[]
 export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
   const { s, act, busy, openRoom, say } = useFamily();
   const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [soloPick, setSolo] = useState(item.audience === "me");
   const forMe = item.claims === null;
   const claims = item.claims ?? [];
@@ -87,8 +88,10 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
     if (howMuch === undefined) return say("That amount doesn't look like a number.");
     return act({ type: "claim", itemId: item.id, status, withUnit: !solo, alongside, optionIds: picked, amount: item.isCard ? howMuch : null });
   }
-  function remove() {
-    if (window.confirm(`Remove "${giftName(item)}"?`)) act({ type: "removeItem", itemId: item.id });
+  // Others would be left holding it, so for them it stays up, marked.
+  const othersIn = claims.flatMap((c) => c.givers).some((g) => !us(s).includes(g.memberId));
+  async function remove() {
+    if (await act({ type: "removeItem", itemId: item.id })) say(`Removed ${giftName(item)}.`, () => act({ type: "restoreItem", itemId: item.id }));
   }
 
   return (
@@ -110,8 +113,9 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
           {item.notes && <p className="notes small"><Linked text={item.notes} /></p>}
         </div>
         <div className="row" style={{ flexWrap: "nowrap", gap: 0 }}>
-          <button className="btn quiet sm" onClick={() => setEditing(true)}>Edit</button>
-          {canRemove && <button className="btn quiet sm" onClick={remove} disabled={busy}>Remove</button>}
+          {item.canRestore && <button className="btn sm" style={{ whiteSpace: "nowrap" }} disabled={busy} onClick={() => act({ type: "restoreItem", itemId: item.id })}>Put it back</button>}
+          {!item.withdrawn && <button className="btn quiet sm" onClick={() => setEditing(true)}>Edit</button>}
+          {canRemove && !item.withdrawn && <button className="btn quiet sm" onClick={() => setRemoving(true)} disabled={busy}>Remove</button>}
         </div>
       </div>
 
@@ -134,6 +138,14 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
             : <button className="btn quiet sm" disabled={busy} onClick={() => (simple ? claim("committed", true) : setAnother(true))}>Get another one</button>)}
           <button className="btn quiet sm" onClick={() => openRoom({ kind: "sans", ids: item.recipients }, item)}>Discuss</button>
         </div>
+      )}
+      {removing && (
+        <Confirm title={`Remove ${giftName(item)}?`} yes="Remove it" onYes={remove} onClose={() => setRemoving(false)}>
+          {forMe ? <p>It comes off your wishlist. If anyone happens to be getting it already, they&apos;ll be told.</p>
+            : othersIn ? <p>It comes off {label(s, item.recipients)}&apos;s wishlist, and whoever&apos;s getting it will be told. It stays here, marked, until they decide what to do with it.</p>
+            : <p>It goes away for everyone{myClaim && ", and off your gift plans"}.</p>}
+          <p className="small muted">You can put it back for 30 days, from the bottom of this page.</p>
+        </Confirm>
       )}
       {editing && <ItemForm item={item} recipients={item.recipients} onClose={() => setEditing(false)} />}
     </li>

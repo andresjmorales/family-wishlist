@@ -49,9 +49,9 @@ export function isTaken(i: Spoken): boolean {
 }
 
 /** "Bookshop gift card", or "Slippers: Fleece" once someone has picked. */
-export function giftName(i: Item, c?: Claim): string {
+export function giftName(i: Pick<Item, "title" | "isCard"> & { options?: Option[] }, c?: Claim): string {
   const name = i.isCard && !/gift ?card/i.test(i.title) ? `${i.title} gift card` : i.title;
-  const picked = c ? i.options.filter((o) => c.optionIds.includes(o.id)) : [];
+  const picked = c ? (i.options ?? []).filter((o) => c.optionIds.includes(o.id)) : [];
   return picked.length ? `${name}: ${listNames(picked.map((o) => o.title))}` : name;
 }
 /** What this giver is spending, as far as anyone knows. */

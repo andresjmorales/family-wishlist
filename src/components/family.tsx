@@ -16,7 +16,7 @@ interface Family {
   /** Saves a change. Resolves false (after showing why) if it didn't take. */
   act: (a: ActionInput) => Promise<boolean>;
   busy: boolean;
-  say: (text: string) => void;
+  say: (text: string, undo?: () => void) => void;
   /** The room beside the page, if any. */
   dock: { room: RoomRef; item: Item | null } | null;
   dockOpen: boolean;
@@ -40,7 +40,7 @@ let viewer = "";
 export async function call<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, body === undefined ? { cache: "no-store", headers: { "X-Viewer": viewer } } : { method: "POST", headers: { "Content-Type": "application/json", "X-Viewer": viewer }, body: JSON.stringify(body) });
+    res = await fetch(path, body === undefined ? { cache: "no-store", headers: { "X-Viewer": viewer } } : { method: "POST", headers: { "Content-Type": body instanceof Blob ? body.type : "application/json", "X-Viewer": viewer }, body: body instanceof Blob ? body : JSON.stringify(body) });
   } catch {
     throw Object.assign(new Error("Can't reach the site. Check your connection and try again."), { offline: true });
   }
@@ -54,7 +54,7 @@ export function FamilyProvider({ initial, children }: { initial: State; children
   const [s, setS] = useState(initial);
   const [switched, setSwitched] = useState("");
   const [pending, setPending] = useState(0);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<{ text: string; undo?: () => void; n: number } | null>(null);
   const [dock, setDock] = useState<Family["dock"]>(null);
   const [dockOpen, setDockOpen] = useState(false);
   const [pinned, setPinned] = useState<RoomRef | null>(null);
@@ -69,10 +69,10 @@ export function FamilyProvider({ initial, children }: { initial: State; children
     setS(next);
   }, []);
 
-  const say = useCallback((t: string) => setToast(t), []);
+  const say = useCallback((text: string, undo?: () => void) => setToast((was) => ({ text, undo, n: (was?.n ?? 0) + 1 })), []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(""), 5000);
+    const t = setTimeout(() => setToast(null), toast.undo ? 12_000 : 5_000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -85,12 +85,12 @@ export function FamilyProvider({ initial, children }: { initial: State; children
     } catch (e) {
       if ((e as { status?: number }).status === 401) window.location.href = "/";
       if ((e as { code?: string }).code === "switched") setSwitched((e as Error).message);
-      else if (!silent) setToast((e as Error).message);
+      else if (!silent) say((e as Error).message);
       return false;
     } finally {
       if (!silent) setPending((n) => n - 1);
     }
-  }, [accept]);
+  }, [accept, say]);
 
   // Quick while you're using it, lazy when you're not, silent in a hidden tab.
   useEffect(() => {
@@ -167,7 +167,7 @@ export function FamilyProvider({ initial, children }: { initial: State; children
           <div><button className="btn primary" autoFocus onClick={() => location.reload()}>Continue</button></div>
         </Dialog>
       )}
-      <div role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>
+      <div role="status" aria-live="polite">{toast && <div key={toast.n} className="toast" popover="manual" ref={(el) => { el?.showPopover?.(); }}>{toast.text}{toast.undo && <button onClick={() => { setToast(null); toast.undo!(); }}>Undo</button>}</div>}</div>
     </Ctx.Provider>
   );
 }

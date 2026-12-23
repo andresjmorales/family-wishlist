@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { db, UserError, type Tx } from "./db";
 import { hashPin, insertMember, newInviteCode, WRAPS } from "./identity";
-import { loadState, type Me } from "./state";
-import { canEnterRoom, canSeeItem, isRecipient, type Viewer, type VisItem } from "./visibility";
+import { loadState, RESTORE_DAYS, type Me } from "./state";
+import { checkUploads } from "./uploads";
+import { canEnterRoom, canRestore, canSeeItem, isRecipient, type Viewer, type VisItem } from "./visibility";
 import type { Notice } from "./push";
 import { isFirm, isTaken, listNames } from "@/lib/people";
 import type { Option, State } from "@/lib/types";
@@ -16,7 +17,7 @@ const url = text(2000)
   .refine((u) => u === "" || /^https?:\/\/[^\s]+$/i.test(u), "Links need to start with http:// or https://")
   .transform((u) => u || null)
   .nullable();
-const image = text(2000).regex(/^https:\/\/[^\s"'<>]+$/i, "A picture's address needs to start with https://").nullable().optional();
+const image = text(2000).regex(/^(https:\/\/[^\s"'<>]+|\/api\/picture\/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12})$/i, "A picture's address needs to start with https://").nullable().optional();
 const price = z.number().min(0).max(1_000_000).nullable();
 const status = z.enum(["thinking", "committed", "purchased", "given"]);
 const delivery = z.enum(["wrap", "printout"]);
@@ -38,6 +39,7 @@ export const Action = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), isCard: isCard.optional(), options: options.optional(), pick: pick.optional(), audience: z.enum(["family", "unit", "me"]).optional(), recipients: ids.optional() }),
   z.object({ type: z.literal("removeItem"), itemId: id }),
+  z.object({ type: z.literal("restoreItem"), itemId: id }),
 
   z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), withUnit: z.boolean(), alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
   z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional() }),
@@ -118,18 +120,23 @@ function checkPeople(ctx: Ctx, list: string[]) {
   if (list.some((m) => !ctx.people.has(m))) throw new UserError("Someone on that list isn't in the family.");
 }
 
-async function getItem(ctx: Ctx, itemId: string): Promise<VisItem & { id: string }> {
+async function findItem(ctx: Ctx, itemId: string): Promise<VisItem & { id: string; tooLate: boolean }> {
   const [i] = await ctx.tx`
-    select i.id, i.kind, i.audience, i.added_by, i.withdrawn_at,
+    select i.id, i.kind, i.audience, i.added_by, i.removed_by,
+      case when i.withdrawn_at > now() - make_interval(days => ${RESTORE_DAYS}) then 'recently' when i.withdrawn_at is not null then 'long ago' end as withdrawn,
       (select coalesce(array_agg(member_id::text), '{}') from wishlist.item_recipients where item_id = i.id) as recipients,
       (select coalesce(array_agg(g.member_id::text), '{}') from wishlist.claim_givers g
         join wishlist.claims c on c.id = g.claim_id where c.item_id = i.id) as participants
     from wishlist.items i where i.id = ${itemId} and i.family_id = ${ctx.familyId}`;
   if (!i) throw NOT_FOUND();
-  const item = {
+  return {
     id: i.id, kind: i.kind, audience: i.audience, addedBy: i.added_by,
-    withdrawn: i.withdrawn_at !== null, recipients: i.recipients, participants: i.participants,
+    withdrawn: i.withdrawn !== null, removedBy: i.removed_by, tooLate: i.withdrawn === "long ago", recipients: i.recipients, participants: i.participants,
   };
+}
+
+async function getItem(ctx: Ctx, itemId: string) {
+  const item = await findItem(ctx, itemId);
   if (!canSeeItem(ctx.me, item, (m) => ctx.people.get(m)?.unitId ?? null)) throw NOT_FOUND();
   return item;
 }
@@ -242,6 +249,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "addItems": {
       checkPeople(ctx, a.recipients);
       if (a.recipients.includes(me.id) && (a.kind === "idea" || a.claim)) throw new UserError("You can only add wishes for yourself, not surprises.");
+      await checkUploads(tx, familyId, a.items.flatMap((i) => [i.image, ...i.options.map((o) => o.image)]));
       const audience = a.kind === "wish" ? "family" : a.audience;
       for (const i of a.items) {
         const [row] = await tx`insert into wishlist.items (family_id, kind, audience, title, url, price, image, looked_at, notes, favorite, added_by, is_card, pick)
@@ -256,6 +264,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "editItem": {
       const item = await getItem(ctx, a.itemId);
       const mine = isRecipient(me, item);
+      await checkUploads(tx, familyId, [a.image, ...(a.options ?? []).map((o) => o.image)]);
       // No word on the picture: keep it, unless the link now points somewhere else.
       const sameLink = tx`url is not distinct from ${a.url}`;
       await tx`update wishlist.items set
@@ -289,17 +298,27 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       const mine = isRecipient(me, item);
       const sameUnit = (m: string) => m === me.id || (me.unitId !== null && ctx.people.get(m)?.unitId === me.unitId);
       if (!mine && !sameUnit(item.addedBy)) throw new UserError("Only whoever added this can remove it.", 403);
-      if (item.kind === "wish") {
-        // If someone is already getting it, they need to hear it came off the
-        // list. The owner sees it vanish either way.
-        if (item.participants.length) {
-          await tx`update wishlist.items set withdrawn_at = now() where id = ${item.id}`;
-          tell(ctx, item.participants, "Taken off a wishlist", `Something you're getting for ${names(ctx, item.recipients)} isn't on the list any more.`, pageFor(item.recipients));
-        } else await tx`delete from wishlist.items where id = ${item.id}`;
-        return;
+      if (item.withdrawn) return;
+      if (item.kind === "idea" && item.participants.some((p) => !sameUnit(p))) throw new UserError("Someone else is in on this one. Leave it instead, and it stays theirs.");
+      await tx`update wishlist.items set withdrawn_at = now(), removed_by = ${me.id} where id = ${item.id}`;
+      // If someone is already getting it, they need to hear it came off the
+      // list. The owner sees it vanish either way.
+      if (item.kind === "wish") tell(ctx, item.participants, "Taken off a wishlist", `Something you're getting for ${names(ctx, item.recipients)} isn't on the list any more.`, pageFor(item.recipients));
+      // Once it's too late to undo, there's no reason to hang on to it.
+      await tx`delete from wishlist.items i where family_id = ${familyId} and withdrawn_at < now() - make_interval(days => ${RESTORE_DAYS})
+        and (kind = 'idea' or not exists (select 1 from wishlist.claims where item_id = i.id))`;
+      return;
+    }
+    case "restoreItem": {
+      const item = await findItem(ctx, a.itemId);
+      if (!canRestore(me, item)) {
+        // Someone else may have beaten them to it.
+        if (!item.withdrawn && canSeeItem(me, item, (m) => ctx.people.get(m)?.unitId ?? null)) return;
+        throw NOT_FOUND();
       }
-      if (item.participants.some((p) => !sameUnit(p))) throw new UserError("Someone else is in on this one. Leave it instead, and it stays theirs.");
-      await tx`delete from wishlist.items where id = ${item.id}`;
+      if (item.tooLate) throw NOT_FOUND();
+      await tx`update wishlist.items set withdrawn_at = null, removed_by = null where id = ${item.id}`;
+      if (item.kind === "wish") tell(ctx, item.participants, "Back on a wishlist", `Something you're getting for ${names(ctx, item.recipients)} is on the list again.`, pageFor(item.recipients));
       return;
     }
 

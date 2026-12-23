@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Dialog, PickPeople, Swatch, Swatches } from "@/components/bits";
+import { Confirm, Dialog, PickPeople, Swatch, Swatches } from "@/components/bits";
 import { switchPerson, ThisDevice } from "@/components/device";
 import { useFamily } from "@/components/family";
 import { byId, current, isAway, shortDate } from "@/lib/people";
@@ -14,6 +14,7 @@ export default function People() {
   const [editing, setEditing] = useState<Member | null>(null);
   const [unit, setUnit] = useState<Unit | "new" | null>(null);
   const [pinning, setPinning] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const [name, setName] = useState("");
   const [link, setLink] = useState("");
   useEffect(() => setLink(`${location.origin}/join/${s.family.inviteCode}`), [s.family.inviteCode]);
@@ -32,7 +33,8 @@ export default function People() {
           <input readOnly value={link} aria-label="Family link" onFocus={(e) => e.target.select()} />
           <button className="btn primary" onClick={() => navigator.clipboard.writeText(link).then(() => say("Link copied"), () => say("Couldn't copy it. Select the link instead."))}>Copy</button>
         </div>
-        {me.isOrganizer && <div><button className="btn quiet sm" style={{ paddingInline: 0 }} disabled={busy} onClick={() => confirm("The old link will stop working. People already in stay in.") && act({ type: "newInvite" })}>Replace the link</button></div>}
+        {me.isOrganizer && <div><button className="btn quiet sm" style={{ paddingInline: 0 }} disabled={busy} onClick={() => setReplacing(true)}>Replace the link</button></div>}
+        {replacing && <Confirm title="Replace the family link?" yes="Replace it" onYes={() => act({ type: "newInvite" })} onClose={() => setReplacing(false)}><p>The old link will stop working. People already in stay in.</p></Confirm>}
       </section>
 
       <ThisDevice />
@@ -108,6 +110,7 @@ function FamilyName() {
 function MemberForm({ m, onClose }: { m: Member; onClose: () => void }) {
   const { s, act, busy } = useFamily();
   const [f, setF] = useState({ name: m.name, address: m.address, homeFrom: m.homeFrom ?? "", about: m.about, wrap: m.wrap });
+  const [removing, setRemoving] = useState(false);
   const isMe = m.id === s.me;
   const organizer = byId(s, s.me)!.isOrganizer;
   return (
@@ -132,7 +135,8 @@ function MemberForm({ m, onClose }: { m: Member; onClose: () => void }) {
         {organizer && !isMe && (
           <div className="row">
             {m.hasPin && <button type="button" className="btn sm" disabled={busy} onClick={async () => { if (await act({ type: "clearPin", memberId: m.id })) onClose(); }}>Clear forgotten PIN</button>}
-            <button type="button" className="btn sm danger" disabled={busy} onClick={async () => { if (confirm(`Remove ${m.name} from the family? Their list goes away for everyone.`) && (await act({ type: "removeMember", memberId: m.id }))) onClose(); }}>Remove {m.name}</button>
+            <button type="button" className="btn sm danger" disabled={busy} onClick={() => setRemoving(true)}>Remove {m.name}</button>
+            {removing && <Confirm title={`Remove ${m.name} from the family?`} yes={`Remove ${m.name}`} onYes={async () => { if (await act({ type: "removeMember", memberId: m.id })) onClose(); }} onClose={() => setRemoving(false)}><p>Their list goes away for everyone. This can&apos;t be undone.</p></Confirm>}
           </div>
         )}
       </form>

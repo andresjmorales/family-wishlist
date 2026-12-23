@@ -6,6 +6,7 @@ import { parseList, richTextToLines, settle, type ParsedEntry, type ParsedItem, 
 import type { Delivery, Item, Option, Status } from "@/lib/types";
 import { Dialog, Linked, Picture, PickPeople } from "./bits";
 import { call, useFamily } from "./family";
+import { isUpload, pictureIn, shrink } from "@/lib/shrink";
 
 export function parsePrice(raw: string): number | null | undefined {
   const t = raw.replace(/[$,\s]/g, "");
@@ -39,7 +40,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
   const looked = useRef(item?.url ?? "");
   // undefined: no opinion, so the server looks for one. null: they don't want one.
   const [image, setImage] = useState<string | null | undefined>(item?.image ?? undefined);
-  const [addingImage, setAddingImage] = useState(false);
+  const { uploading, upload } = useUpload();
   const [isCard, setIsCard] = useState(item?.isCard ?? false);
   const [options, setOptions] = useState<OptionRow[]>(() => (item?.options ?? []).filter((o) => !o.withdrawn).map((o) => ({ key: nextKey++, id: o.id, title: o.title, url: o.url ?? "", priceText: o.price?.toString() ?? "", image: o.image, was: o })));
   const [pick, setPick] = useState(item?.pick ?? "one");
@@ -64,7 +65,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
     if (looked.current !== link) return;
     if (got.title) setTitle((t) => t || got.title!);
     if (got.price !== null) setPrice((p) => p || String(got.price));
-    if (got.image) setImage((i) => (!i || i === item?.image ? got.image : i));
+    if (got.image) setImage((i) => (!i || (i === item?.image && !isUpload(i)) ? got.image : i));
     setLooking(got.price !== null ? "found" : "none");
   }
 
@@ -74,17 +75,17 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
     if (amount === undefined) return say("That price doesn't look like a number.");
     const link = fixUrl(url);
     // The old picture doesn't belong to a new link.
-    const stale = !!item?.image && image === item.image && link !== (item.url ?? "");
+    const stale = !!item?.image && image === item.image && !isUpload(image) && link !== (item.url ?? "");
     const filled = isCard ? [] : options.filter((o) => o.title.trim() || o.url.trim());
     if (filled.some((o) => !o.title.trim())) return say("Give each option a name.");
     if (filled.some((o) => parsePrice(o.priceText) === undefined)) return say("One of the options' prices doesn't look like a number.");
     const list = filled.map((o) => {
       const to = fixUrl(o.url);
       // Left alone, or the link moved on: either way the server sorts out the picture.
-      const untouched = o.was && o.image === o.was.image;
-      return { ...(o.id ? { id: o.id } : {}), title: o.title, url: to, price: parsePrice(o.priceText) ?? null, image: untouched ? undefined : o.image ?? undefined };
+      const untouched = o.was && o.image === o.was.image && !isUpload(o.image);
+      return { ...(o.id ? { id: o.id } : {}), title: o.title, url: to, price: parsePrice(o.priceText) ?? null, image: untouched ? undefined : o.image };
     });
-    const fields = { isCard, pick, options: list, title, url: link, price: amount, image: stale ? undefined : image === null ? null : image?.trim() || undefined, notes, favorite };
+    const fields = { isCard, pick, options: list, title, url: link, price: amount, image: stale ? undefined : image, notes, favorite };
     const ok = item
       ? await act({ type: "editItem", itemId: item.id, ...fields, ...(forMe ? {} : { audience, recipients }) })
       : await act({
@@ -96,7 +97,8 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
 
   return (
     <Dialog title={item ? "Edit" : forMe ? "Add to the wishlist" : `Add something for ${them}`} onClose={onClose}>
-      <form className="stack" style={{ gap: "1.1rem" }} onSubmit={save}>
+      <form className="stack" style={{ gap: "1.1rem" }} onSubmit={save}
+        onPaste={(e) => { const f = !isCard && !e.defaultPrevented && pictureIn(e.clipboardData); if (f && !e.clipboardData.getData("text/plain")) { e.preventDefault(); upload(f, setImage); } }}>
         {!forMe && !item && (
           <fieldset>
             <legend>Where did this come from?</legend>
@@ -128,13 +130,8 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
         </div>
         {!isCard && <label className="field">What is it?<input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} /></label>}
         <label className="field">{isCard ? "Amount" : "Price"}<input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder={isCard ? "Optional, any amount is fine" : "Optional, a rough guess is fine"} /></label>
-        {!isCard && <OptionsEditor rows={options} onChange={setOptions} pick={pick} onPick={setPick} />}
-        {isCard ? null : image && !addingImage ? (
-          <div className="row"><Picture src={image} /><button type="button" className="btn sm" onClick={() => setImage(null)}>Remove picture</button></div>
-        ) : addingImage ? (
-          <label className="field">Picture address<small>On a computer, right-click the picture on the shop&apos;s page and copy its address.</small>
-            <input value={image ?? ""} inputMode="url" maxLength={2000} placeholder="https://" autoFocus onChange={(e) => setImage(e.target.value)} onBlur={() => setAddingImage(false)} /></label>
-        ) : <div><button type="button" className="btn sm" onClick={() => setAddingImage(true)}>Add a picture</button></div>}
+        {!isCard && <OptionsEditor rows={options} onChange={setOptions} pick={pick} onPick={setPick} upload={upload} />}
+        {!isCard && <PictureField value={image} onChange={setImage} upload={upload} />}
         <label className="field">Notes<textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={isCard ? "Which branch, or what they'd use it for" : "Size, color, which one exactly"} maxLength={1000} /></label>
         {kind === "wish" && <label className="check"><input type="checkbox" checked={favorite} onChange={(e) => setFavorite(e.target.checked)} />This is a favorite</label>}
 
@@ -165,9 +162,60 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
             {status && <label className="check"><input type="checkbox" checked={delivery === "printout"} onChange={(e) => setDelivery(e.target.checked ? "printout" : "wrap")} />Give a printed card now, ship the gift to them later</label>}
           </>
         )}
-        <button className="btn primary" disabled={busy || recipients.length === 0}>{item ? "Save changes" : "Add it"}</button>
+        <button className="btn primary" disabled={busy || uploading || recipients.length === 0}>{uploading ? "Adding the picture…" : item ? "Save changes" : "Add it"}</button>
       </form>
     </Dialog>
+  );
+}
+
+type Upload = (file: Blob, done: (image: string) => void) => Promise<void>;
+function useUpload() {
+  const { say } = useFamily();
+  const [count, setCount] = useState(0);
+  const upload: Upload = async (file, done) => {
+    setCount((n) => n + 1);
+    try {
+      done((await call<{ image: string }>("/api/picture", await shrink(file))).image);
+    } catch (e) {
+      say((e as Error).message);
+    } finally {
+      setCount((n) => n - 1);
+    }
+  };
+  return { uploading: count > 0, upload };
+}
+
+/** For when the shop won't share its picture: paste one, pick a photo, or give its address. */
+function PictureField({ value, onChange, upload, sm, name }: { value: string | null | undefined; onChange: (image: string | null) => void; upload: Upload; sm?: boolean; name?: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const what = name ? ` for ${name}` : "";
+  const done = (image: string) => { onChange(image); setText(""); setOpen(false); };
+  const tryAddress = (raw: string) => /^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/i.test(raw.trim()) && (done(raw.trim()), true);
+  if (value && !open) return (
+    <div className="row picture-field"><Picture src={value} sm={sm} />
+      <button type="button" className="btn quiet sm" aria-label={`Change picture${what}`} onClick={() => setOpen(true)}>Change picture</button>
+      <button type="button" className="btn quiet sm" aria-label={`Remove picture${what}`} onClick={() => onChange(null)}>Remove picture</button>
+    </div>
+  );
+  if (!open) return <div className="picture-field"><button type="button" className={`btn sm${sm ? " quiet" : ""}`} aria-label={`Add a picture${what}`} onClick={() => setOpen(true)}>Add a picture</button></div>;
+  return (
+    <fieldset className="picture-field">
+      <legend>Picture{what}</legend>
+      <div className="row">
+        <input className="grow" value={text} aria-label={`Paste a picture${what}`} placeholder="Paste a picture or its address" maxLength={2000} autoFocus
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const file = pictureIn(e.clipboardData);
+            if (file ? (upload(file, done), true) : tryAddress(e.clipboardData.getData("text"))) { e.preventDefault(); e.stopPropagation(); }
+          }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); tryAddress(text); } }}
+          onBlur={() => tryAddress(text)} />
+        <label className="btn sm">Choose a photo<input className="sr" type="file" accept="image/*" aria-label={`Choose a photo${what}`} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f, done); }} /></label>
+        <button type="button" className="btn quiet sm" onClick={() => { setText(""); setOpen(false); }}>Cancel</button>
+      </div>
+      <small>{text && !/^https:\/\//i.test(text) ? "An address needs to start with https://" : "On a computer, right-click a picture and choose Copy Image, then paste it here. Screenshots work too."}</small>
+    </fieldset>
   );
 }
 
@@ -315,14 +363,14 @@ interface OptionRow { key: number; id?: string; title: string; url: string; pric
 let nextKey = 0;
 const blankOption = (): OptionRow => ({ key: nextKey++, title: "", url: "", priceText: "" });
 
-function OptionsEditor({ rows, onChange, pick, onPick }: { rows: OptionRow[]; onChange: (change: (rows: OptionRow[]) => OptionRow[]) => void; pick: "one" | "any"; onPick: (p: "one" | "any") => void }) {
+function OptionsEditor({ rows, onChange, pick, onPick, upload }: { upload: Upload; rows: OptionRow[]; onChange: (change: (rows: OptionRow[]) => OptionRow[]) => void; pick: "one" | "any"; onPick: (p: "one" | "any") => void }) {
   if (!rows.length) return <div><button type="button" className="btn sm" onClick={() => onChange(() => [blankOption(), blankOption()])}>Give a few options</button></div>;
   const set = (key: number, patch: (r: OptionRow) => Partial<OptionRow>) => onChange((now) => now.map((r) => (r.key === key ? { ...r, ...patch(r) } : r)));
   async function read(r: OptionRow) {
     const link = fixUrl(r.url);
     if (!/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(link) || link === r.was?.url || (r.title && r.priceText)) return;
     const got = await lookUp(link);
-    set(r.key, (x) => fixUrl(x.url) !== link ? {} : { title: x.title || got.title || "", priceText: x.priceText || (got.price?.toString() ?? ""), image: got.image ?? undefined });
+    set(r.key, (x) => fixUrl(x.url) !== link ? {} : { title: x.title || got.title || "", priceText: x.priceText || (got.price?.toString() ?? ""), image: isUpload(x.image) ? x.image : got.image ?? undefined });
   }
   return (
     <fieldset>
@@ -333,6 +381,7 @@ function OptionsEditor({ rows, onChange, pick, onPick }: { rows: OptionRow[]; on
           <input value={r.priceText} aria-label={`Price of option ${i + 1}`} placeholder="$" inputMode="decimal" onChange={(e) => set(r.key, () => ({ priceText: e.target.value }))} />
           <input value={r.url} aria-label={`Link for option ${i + 1}`} placeholder="Link, if there is one" inputMode="url" maxLength={2000} onChange={(e) => set(r.key, () => ({ url: e.target.value }))} onBlur={() => read(r)} />
           <button type="button" className="btn quiet sm" aria-label={`Remove option ${i + 1}`} onClick={() => onChange((now) => now.filter((x) => x.key !== r.key))}>Remove</button>
+          <PictureField sm name={`option ${i + 1}`} value={r.image} onChange={(image) => set(r.key, () => ({ image }))} upload={upload} />
         </div>
       ))}
       {rows.length < 20 && <div><button type="button" className="btn sm" onClick={() => onChange((now) => [...now, blankOption()])}>Add another option</button></div>}
