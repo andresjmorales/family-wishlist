@@ -26,10 +26,10 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 You need a Postgres database and somewhere to run Next.js. Both have free plans that are plenty for a family.
 
 1. **Database.** Create a project at [neon.com](https://neon.com) and copy its connection string (the pooled one).
-2. **Site.** Import this repository at [vercel.com/new](https://vercel.com/new) and, before deploying, add two environment variables:
+2. **Site.** Import this repository at [vercel.com/new](https://vercel.com/new) and, before deploying, add two environment variables, for Production only:
    - `DATABASE_URL`: the connection string
    - `SETUP_CODE`: any password you like. It's needed to start a new family, so strangers can't use your copy.
-3. **Deploy.** Tables are created during the build.
+3. **Deploy.** Tables are created during the build. After that, every change to `main` goes live by itself. Other branches don't get a preview copy, so unfinished work can't touch your real data.
 4. Open the site, start your family, and send everyone the link from the **Family** page.
 
 **Using Supabase instead?** Use the "Transaction pooler" connection string as `DATABASE_URL`. Everything lives in its own `wishlist` schema, so it can share a project with another app and isn't exposed through Supabase's data API. Free Supabase projects pause after a quiet week, which is why Neon is suggested here.
