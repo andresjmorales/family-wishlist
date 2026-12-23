@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Dialog, PickPeople, Swatch, Swatches } from "@/components/bits";
+import { dropPush, ThisDevice } from "@/components/device";
 import { call, useFamily } from "@/components/family";
 import { byId, current, isAway, shortDate } from "@/lib/people";
 import type { Member, Unit } from "@/lib/types";
@@ -18,6 +19,7 @@ export default function People() {
   useEffect(() => setLink(`${location.origin}/join/${s.family.inviteCode}`), [s.family.inviteCode]);
 
   async function leave() {
+    await dropPush().catch(() => {});
     await call("/api/leave", {}).catch(() => {});
     location.href = "/";
   }
@@ -38,6 +40,8 @@ export default function People() {
         </div>
         {me.isOrganizer && <div><button className="btn quiet sm" style={{ paddingInline: 0 }} disabled={busy} onClick={() => confirm("The old link will stop working. People already in stay in.") && act({ type: "newInvite" })}>Replace the link</button></div>}
       </section>
+
+      <ThisDevice />
 
       <section className="stack">
         <h2>Addresses and details</h2>

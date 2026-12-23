@@ -7,7 +7,7 @@ import type { Me } from "./state";
 const PIN_TRIES = 5;
 export const WRAPS = 12;
 
-const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
 export function hashPin(pin: string): string {
   const salt = randomBytes(16);

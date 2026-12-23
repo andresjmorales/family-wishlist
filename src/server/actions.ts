@@ -3,6 +3,8 @@ import { db, UserError, type Tx } from "./db";
 import { hashPin, insertMember, newInviteCode, WRAPS } from "./identity";
 import { loadState, type Me } from "./state";
 import { canEnterRoom, canSeeItem, isRecipient, type Viewer, type VisItem } from "./visibility";
+import type { Notice } from "./push";
+import { listNames } from "@/lib/people";
 import type { State } from "@/lib/types";
 
 const id = z.uuid();
@@ -66,11 +68,13 @@ interface Ctx {
   me: Person;
   familyId: string;
   people: Map<string, Person>; // current members only
+  notices: Notice[];
 }
 
 /** Runs one change and returns the fresh state. Changes in a family run one at a time. */
-export async function act(who: Me, action: Action): Promise<State> {
-  return (await db().begin(async (tx) => {
+export async function act(who: Me, action: Action, onNotices?: (n: Notice[]) => void): Promise<State> {
+  const notices: Notice[] = [];
+  const state = (await db().begin(async (tx) => {
     // This row lock is what stops two people claiming the same thing at once.
     // Reading isn't a change, so it doesn't wake up everyone else's screen.
     if (action.type === "markRead") await tx`select 1 from wishlist.families where id = ${who.familyId} for update`;
@@ -83,10 +87,21 @@ export async function act(who: Me, action: Action): Promise<State> {
     );
     const me = people.get(who.id);
     if (!me) throw new UserError("You're no longer in this family.", 401);
-    await run({ tx, me, familyId: who.familyId, people }, action);
+    await run({ tx, me, familyId: who.familyId, people, notices }, action);
     return loadState(tx, who);
   })) as State;
+  // Only once it's really saved.
+  if (notices.length) onNotices?.(notices);
+  return state;
 }
+
+/** Queues a notification. No gift names, no message text: lock screens are public. */
+function tell(ctx: Ctx, to: string[], title: string, body: string, url: string) {
+  const others = [...new Set(to)].filter((m) => m !== ctx.me.id && ctx.people.has(m));
+  if (others.length) ctx.notices.push({ to: others, title, body, url });
+}
+const names = (ctx: Ctx, list: string[]) => listNames(list.map((m) => ctx.people.get(m)?.name).filter((n): n is string => !!n));
+const pageFor = (recipients: string[]) => `/for/${[...recipients].sort().join(".")}`;
 
 /* ---------- lookups that respect visibility ---------- */
 
@@ -179,7 +194,10 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         favorite = ${a.favorite}, owner_edited_at = ${mine ? tx`now()` : tx`owner_edited_at`} where id = ${item.id}`;
       // Recipients can't change who it's for: any refusal we'd have to give
       // ("Dad is already getting this") would spoil the surprise.
-      if (mine) return;
+      if (mine) {
+        tell(ctx, item.participants, `${me.name} edited their wishlist`, "They changed something you're getting.", pageFor(item.recipients));
+        return;
+      }
       if (a.audience && item.kind === "idea") await tx`update wishlist.items set audience = ${a.audience} where id = ${item.id}`;
       if (a.recipients) {
         checkPeople(ctx, a.recipients);
@@ -200,8 +218,10 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (item.kind === "wish") {
         // If someone is already getting it, they need to hear it came off the
         // list. The owner sees it vanish either way.
-        if (item.participants.length) await tx`update wishlist.items set withdrawn_at = now() where id = ${item.id}`;
-        else await tx`delete from wishlist.items where id = ${item.id}`;
+        if (item.participants.length) {
+          await tx`update wishlist.items set withdrawn_at = now() where id = ${item.id}`;
+          tell(ctx, item.participants, "Taken off a wishlist", `Something you're getting for ${names(ctx, item.recipients)} isn't on the list any more.`, pageFor(item.recipients));
+        } else await tx`delete from wishlist.items where id = ${item.id}`;
         return;
       }
       if (item.participants.some((p) => !sameUnit(p))) throw new UserError("Someone else is in on this one. Leave it instead, and it stays theirs.");
@@ -251,6 +271,12 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (next.status === "given") next.store = false;
       await tx`update wishlist.claims set status = ${next.status}, delivery = ${next.delivery}, open_to_join = ${next.open},
         in_store = ${next.store}, bought_by = ${next.boughtBy}, settled = ${next.settled}, note = ${next.note} where id = ${claim.id}`;
+      if (next.store && !claim.in_store) {
+        const shoppers = [...ctx.people.keys()].filter((p) => !item.recipients.includes(p) && stateOf(p) !== "in");
+        // A private idea in the store is still only for those who can see it.
+        const inOnIt = shoppers.filter((p) => canSeeItem(ctx.people.get(p)!, item, (m) => ctx.people.get(m)?.unitId ?? null));
+        tell(ctx, inOnIt, "New in the store", `${me.name} put out a gift for ${names(ctx, item.recipients)}.`, "/store");
+      }
       return;
     }
     case "invite": {
@@ -263,6 +289,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       const state = me.unitId !== null && them.unitId === me.unitId ? "in" : "invited";
       await tx`insert into wishlist.claim_givers (claim_id, member_id, state, invited_by)
         values (${claim.id}, ${them.id}, ${state}, ${me.id}) on conflict do nothing`;
+      if (state === "invited" && !stateOf(them.id)) tell(ctx, [them.id], "Go in together?", `${me.name} asked if you'd go in on a gift for ${names(ctx, item.recipients)}.`, "/");
       return;
     }
     case "uninvite": {
@@ -272,16 +299,18 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       return;
     }
     case "answerInvite": {
-      const { claim, stateOf } = await getClaim(ctx, a.claimId);
+      const { claim, item, givers, stateOf } = await getClaim(ctx, a.claimId);
       if (stateOf(me.id) !== "invited") return;
       if (a.yes) await putIn(ctx, claim.id, [me.id]);
       else await tx`delete from wishlist.claim_givers where claim_id = ${claim.id} and member_id = ${me.id}`;
+      tell(ctx, givers.filter((g) => g.state === "in").map((g) => g.member_id), a.yes ? `${me.name} is in` : `${me.name} said not this one`, `About your gift for ${names(ctx, item.recipients)}.`, pageFor(item.recipients));
       return;
     }
     case "joinClaim": {
-      const { claim, item } = await getClaim(ctx, a.claimId);
+      const { claim, item, givers } = await getClaim(ctx, a.claimId);
       if (!claim.open_to_join) throw new UserError("They're not looking for anyone else right now. Send them a message?");
       await putIn(ctx, claim.id, giversFor(ctx, a.withUnit, item.recipients));
+      tell(ctx, givers.filter((g) => g.state === "in").map((g) => g.member_id), `${me.name} is in`, `About your gift for ${names(ctx, item.recipients)}.`, pageFor(item.recipients));
       return;
     }
     case "leaveClaim": {
@@ -297,11 +326,12 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       return;
     }
     case "takeFromStore": {
-      const { claim, item } = await getClaim(ctx, a.claimId);
+      const { claim, item, givers } = await getClaim(ctx, a.claimId);
       if (!claim.in_store) throw new UserError("Too late, that's no longer in the store.", 409);
       await tx`delete from wishlist.claim_givers where claim_id = ${claim.id}`;
       await putIn(ctx, claim.id, giversFor(ctx, a.withUnit, item.recipients));
       await tx`update wishlist.claims set in_store = false, settled = false, open_to_join = false where id = ${claim.id}`;
+      tell(ctx, givers.map((g) => g.member_id), "Sold!", `${me.name} took your gift for ${names(ctx, item.recipients)} from the store.`, "/store");
       return;
     }
 
@@ -321,6 +351,9 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       const [msg] = await tx`insert into wishlist.messages (conversation_id, author_id, body, item_id)
         values (${room.id}, ${me.id}, ${a.body}, ${a.itemId}) returning id`;
       await setRead(ctx, room.id, msg.id);
+      const readers = [...ctx.people.keys()].filter((p) => canEnterRoom(p, a.kind, a.memberIds));
+      const place = a.kind === "dm" ? "" : a.memberIds.length ? `Sans ${names(ctx, a.memberIds)}` : "Everyone";
+      tell(ctx, readers, place || me.name, place ? `${me.name} wrote something.` : "Sent you a message.", `/chats?room=${key}`);
       return;
     }
     case "markRead": {

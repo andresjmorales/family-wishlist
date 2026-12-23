@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { FamilyProvider } from "@/components/family";
 import { Frame } from "@/components/frame";
@@ -6,6 +7,11 @@ import { lookupInvite } from "@/server/identity";
 import { readState } from "@/server/state";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const code = await rememberedFamily();
+  return code ? { manifest: `/open/${encodeURIComponent(code)}/manifest.webmanifest` } : {};
+}
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const who = await me();

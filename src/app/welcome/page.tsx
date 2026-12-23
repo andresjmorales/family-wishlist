@@ -1,4 +1,4 @@
-import { StartForm } from "@/components/doors";
+import { FamilyLink, StartForm } from "@/components/doors";
 
 export const dynamic = "force-dynamic";
 
@@ -9,8 +9,8 @@ export default function Welcome() {
       <div className="stack">
         <h1>Everyone&apos;s wishlists in one place, without spoiling the surprise</h1>
         <p>See who&apos;s getting what for whom, go in on gifts together, and talk it over with everyone except the person it&apos;s for. No accounts: your family opens a private link and taps their name.</p>
-        <p className="muted">Already have a family here? Open the link they sent you.</p>
       </div>
+      <FamilyLink />
       <StartForm needsCode={!!process.env.SETUP_CODE} />
     </main>
   );

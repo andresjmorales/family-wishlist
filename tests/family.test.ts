@@ -5,8 +5,9 @@ process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres
 
 import { Action, act, type ActionInput } from "@/server/actions";
 import { db } from "@/server/db";
-import { createFamily, enterAs, lookupInvite, whoIs } from "@/server/identity";
+import { createFamily, endSession, enterAs, lookupInvite, whoIs } from "@/server/identity";
 import { readMessages } from "@/server/messages";
+import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
 
 // Olive & Max are a couple; Juno and Theo are siblings; Pat and Robin are the parents.
@@ -243,5 +244,77 @@ describe("getting in", () => {
   it("only stores links that are links", () => {
     const bad = { type: "addItems", kind: "wish", recipients: [crypto.randomUUID()], items: [{ title: "x", url: "javascript:alert(1)" }] };
     expect(Action.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("notifications", () => {
+  const caught = async (n: Name, a: ActionInput) => {
+    let got: Notice[] = [];
+    await act(who[n], Action.parse(a), (x) => { got = x; });
+    return got;
+  };
+
+  it("reaches the right people without giving anything away", async () => {
+    await wish("theo", ["theo"], "SECRETGIFT");
+    const gift = (await item("juno", "SECRETGIFT"))!;
+    const all: Notice[] = [];
+    const go = async (n: Name, a: ActionInput) => { const g = await caught(n, a); all.push(...g); return g.flatMap((x) => x.to).sort(); };
+
+    expect(await go("juno", { type: "claim", itemId: gift.id, status: "purchased", withUnit: false })).toEqual([]);
+    const claimId = (await claimOf("juno", "SECRETGIFT")).id;
+    expect(await go("juno", { type: "invite", claimId, memberId: id("pat") })).toEqual([id("pat")]);
+    expect(await go("pat", { type: "answerInvite", claimId, yes: false })).toEqual([id("juno")]);
+    expect(await go("juno", { type: "editClaim", claimId, inStore: true })).toEqual([id("olive"), id("max"), id("pat"), id("robin")].sort());
+    expect(await go("juno", { type: "editClaim", claimId, note: "SECRETTEXT" })).toEqual([]);
+    expect(await go("olive", { type: "takeFromStore", claimId, withUnit: true })).toEqual([id("juno")]);
+    expect(await go("olive", { type: "say", kind: "sans", memberIds: [id("theo")], body: "SECRETTEXT", itemId: gift.id })).toEqual([id("max"), id("juno"), id("pat"), id("robin")].sort());
+    expect(await go("olive", { type: "say", kind: "dm", memberIds: [id("olive"), id("juno")], body: "SECRETTEXT" })).toEqual([id("juno")]);
+    expect(await go("theo", { type: "removeItem", itemId: gift.id })).toEqual([id("olive"), id("max")].sort());
+
+    expect(all.flatMap((n) => n.to)).not.toContain(id("theo"));
+    expect(JSON.stringify(all)).not.toMatch(/SECRET/);
+  });
+
+  it("keeps a private idea in the store private", async () => {
+    await doAs("olive", { type: "addItems", kind: "idea", audience: "unit", recipients: [id("theo")], items: [{ title: "Socks" }], claim: { status: "purchased", withUnit: false } });
+    const got = await caught("olive", { type: "editClaim", claimId: (await claimOf("olive", "Socks")).id, inStore: true });
+    expect(got.flatMap((n) => n.to)).toEqual([id("max")]);
+  });
+
+  it("says nothing about a change that didn't happen", async () => {
+    await expect(caught("theo", { type: "say", kind: "sans", memberIds: [id("theo")], body: "hi" })).rejects.toThrow();
+  });
+
+  it("stops with the session, and forgets dead devices", async () => {
+    const sub = (n: string) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${n}-${id("pat")}`, keys: { p256dh: "B".repeat(87), auth: "a".repeat(22) } });
+    const phone = (await enterAs(code, { memberId: id("pat") })).token;
+    const laptop = (await enterAs(code, { memberId: id("pat") })).token;
+    await subscribe(phone, sub("phone"));
+    await subscribe(laptop, sub("laptop"));
+    const sent: string[] = [];
+    const send = (async (s: { endpoint: string }) => {
+      sent.push(s.endpoint.includes("phone") ? "phone" : "laptop");
+      if (s.endpoint.includes("laptop")) throw Object.assign(new Error("gone"), { statusCode: 410 });
+    }) as never;
+    const ping = () => deliver([{ to: [id("pat")], title: "t", body: "b", url: "/" }], "https://x.example", send);
+    await ping();
+    expect(sent.sort()).toEqual(["laptop", "phone"]);
+    await ping();
+    expect(sent.at(-1)).toBe("phone");
+    expect(sent).toHaveLength(3);
+    // The same phone, now signed in as someone else: Pat's news must not follow.
+    await subscribe((await enterAs(code, { memberId: id("theo") })).token, sub("phone"));
+    await ping();
+    expect(sent).toHaveLength(3);
+    await subscribe(phone, sub("phone"));
+    await endSession(phone);
+    await ping();
+    expect(sent).toHaveLength(3);
+  });
+
+  it("only talks to real push services", () => {
+    const keys = { p256dh: "B".repeat(87), auth: "a".repeat(22) };
+    for (const endpoint of ["https://evil.example/x", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com.evil.example/x", "https://fcm.googleapis.com:8443/x"]) expect(Subscription.safeParse({ endpoint, keys }).success, endpoint).toBe(false);
+    for (const endpoint of ["https://web.push.apple.com/x", "https://updates.push.services.mozilla.com/x", "https://wns2-par02p.notify.windows.com/x"]) expect(Subscription.safeParse({ endpoint, keys }).success, endpoint).toBe(true);
   });
 });

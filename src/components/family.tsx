@@ -126,6 +126,11 @@ export function FamilyProvider({ initial, children }: { initial: State; children
     };
   }, [accept]);
 
+  const unread = s.rooms.reduce((n, r) => n + r.unread, 0);
+  useEffect(() => {
+    if ("setAppBadge" in navigator) navigator.setAppBadge(unread).catch(() => {});
+  }, [unread]);
+
   const pinRoom = useCallback((room: RoomRef | null) => {
     setPinned(room);
     setDock(room ? { room, item: null } : null);

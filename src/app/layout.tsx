@@ -6,9 +6,10 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Family Wishlist",
   description: "Everyone's wishlists in one place, without spoiling the surprise.",
+  appleWebApp: { capable: true, title: "Wishlist" },
   robots: { index: false, follow: false },
 };
-export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: [{ media: "(prefers-color-scheme: dark)", color: "#11132a" }, { color: "#eef0f7" }] };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

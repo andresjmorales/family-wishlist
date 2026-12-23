@@ -10,13 +10,14 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 
 - **No accounts.** Your family opens a private link and taps their name. Anyone can add a PIN.
 - **Surprises stay surprises.** You never see who claimed things on your own list, or that anyone has. If you remove something that's already been bought, the buyer is told and you aren't.
-- **Paste a list from a Google Doc.** Links and prices come along.
+- **Make your list in the app, or paste one from a Google Doc.** Links come along, and prices are filled in when the shop shares them.
 - **"Sans" chats.** Every person's page has a chat beside it that everyone *except* them can read. Leave out two people, or message someone directly.
 - **Go in together.** Ask specific people, or let anyone join.
 - **Couples and households** can claim gifts as one, keep private ideas, and be given shared gifts.
 - **The store.** Bought too much? Put it out, and someone else can take it over as their gift. It keeps track of who still owes whom.
 - **Surprises that aren't on a list**, visible to everyone else or only to you and your partner.
 - **Card now, ship later.** Mark a gift as committed, print a card for the day, and see the address and the date they're home again.
+- **On your phone.** Install it from the browser and turn on notifications. They never name a gift or quote a message, in case someone sees your screen. On iPhones and iPads, add it to the Home Screen first.
 
 ## Put it online
 
@@ -36,6 +37,7 @@ You need a Postgres database and somewhere to run Next.js. Both have free plans 
 - The invite link is the key to the whole family, addresses included. Share it like a house key. The organizer can replace it at any time; people already in stay in.
 - Without a PIN, anyone with the link can open the app as you. That's fine for most families. Set one if yours has a peeker.
 - Whoever runs the site can read the database, chats included.
+- Notifications travel through Google's, Apple's, Mozilla's or Microsoft's push services, encrypted. When you add a link, the site visits that page to read its name and price.
 - This repository holds only code. Names, lists and addresses exist only in your database, and `.env` files are ignored by git.
 
 ## Run it locally

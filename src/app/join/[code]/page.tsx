@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { JoinForm } from "@/components/doors";
 import { lookupInvite } from "@/server/identity";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
+  return { manifest: `/open/${encodeURIComponent((await params).code)}/manifest.webmanifest` };
+}
 
 export default async function Join({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Dialog, PickPeople, Swatches } from "@/components/bits";
 import { useFamily, type RoomRef } from "@/components/family";
 import { RoomView, findRoom, roomTitle, unreadIn } from "@/components/room";
@@ -9,6 +10,12 @@ import { byId, current, sameSet } from "@/lib/people";
 export default function Chats() {
   const { s } = useFamily();
   const [open, setOpen] = useState<RoomRef | null>(null);
+  // Notifications link straight to a conversation.
+  const wanted = useSearchParams().get("room");
+  useEffect(() => {
+    const [kind, ids = ""] = wanted?.split(":") ?? [];
+    if (kind === "sans" || kind === "dm") setOpen({ kind, ids: ids.split(",").filter(Boolean) });
+  }, [wanted]);
   const [starting, setStarting] = useState<"dm" | "sans" | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
 

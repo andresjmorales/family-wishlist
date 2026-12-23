@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Swatch, Swatches } from "@/components/bits";
 import { InviteAnswer } from "@/components/gift";
 import { useFamily } from "@/components/family";
@@ -11,6 +11,9 @@ import { byId, current, forPath, giversIn, isFirm, isTaken, label, us } from "@/
 export default function Home() {
   const { s } = useFamily();
   const [pasting, setPasting] = useState(false);
+  const [tip, setTip] = useState(false);
+  useEffect(() => setTip(!localStorage.getItem("fw-device-tip")), []);
+  const hideTip = () => { localStorage.setItem("fw-device-tip", "1"); setTip(false); };
   const me = byId(s, s.me)!;
   const team = us(s);
   const myWishes = s.items.filter((i) => i.recipients.includes(s.me)).length;
@@ -63,6 +66,16 @@ export default function Home() {
             {!me.hasPin && "Set a PIN if you'd rather nobody opened the app as you."}
           </p>
           <Link className="btn sm" href="/people">Finish your details</Link>
+        </div>
+      )}
+
+      {tip && !alone && (
+        <div className="nudge spread">
+          <p className="grow small">Want this on your phone, with notifications when someone writes or asks you to go in on a gift?</p>
+          <div className="row">
+            <Link className="btn sm" href="/people" onClick={hideTip}>Set it up</Link>
+            <button className="btn quiet sm" onClick={hideTip}>No thanks</button>
+          </div>
         </div>
       )}
 

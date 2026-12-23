@@ -21,6 +21,23 @@ function useEnter() {
   return { busy, error, setError, enter };
 }
 
+export function FamilyLink() {
+  const [link, setLink] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <form className="card stack" onSubmit={(e) => {
+      e.preventDefault();
+      const code = link.trim().match(/(?:\/(?:join|open)\/)?([a-z0-9]{16})\/?$/)?.[1];
+      if (code) location.href = `/join/${code}`;
+      else setError("That doesn't look like a family link. It ends in /join/ and a code.");
+    }}>
+      <label className="field">Already have a family here?<small>Paste the link they sent you.</small><input value={link} onChange={(e) => setLink(e.target.value)} inputMode="url" required /></label>
+      {error && <p role="alert" style={{ color: "var(--ribbon)" }}>{error}</p>}
+      <div><button className="btn">Open</button></div>
+    </form>
+  );
+}
+
 export function StartForm({ needsCode }: { needsCode: boolean }) {
   const { busy, error, enter } = useEnter();
   const [f, setF] = useState({ family: "", you: "", others: "", setupCode: "" });
