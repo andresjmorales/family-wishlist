@@ -222,7 +222,16 @@ dialog { border: 0; border-radius: 1rem; padding: 0; width: min(34rem, calc(100v
 dialog::backdrop { background: rgb(17 19 42 / 0.5); }
 dialog .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
 dialog .inside { padding: 1.25rem; display: grid; gap: 1.1rem; }
-.toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 0.7rem 1.1rem; border-radius: 0.7rem; font-weight: 600; max-width: calc(100vw - 2rem); z-index: 60; }
+.toast { position: fixed; inset: auto auto 1.5rem 50%; margin: 0; border: 0; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 0.7rem 1.1rem; border-radius: 0.7rem; font-weight: 600; max-width: calc(100vw - 2rem); z-index: 60; }
+.toast { display: flex; align-items: center; gap: 1rem; width: max-content; }
+.toast:popover-open { display: flex; }
+.toast button { background: none; border: 0; padding: 0.2rem 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+.removed summary { cursor: pointer; font-weight: 600; color: var(--muted); padding: 0.3rem 0; }
+.removed .card { margin: 0.5rem 0; padding-block: 0.4rem; }
+.option-row .picture-field { grid-column: 1 / -1; }
+.option-row > div.picture-field > .btn:only-child { padding-inline: 0; }
+label.btn { position: relative; cursor: pointer; }
+label.btn:has(:focus-visible) { outline: 3px solid var(--plan); outline-offset: 2px; }
 .paste-group { padding: 0.9rem 0; border-top: 1px solid var(--line); display: grid; gap: 0.7rem; }
 .paste-group .under { display: grid; gap: 0.7rem; margin-left: 0.55rem; padding-left: 0.9rem; border-left: 2px solid var(--line); }
 .paste-group select { width: auto; min-height: 2rem; padding: 0.15rem 0.5rem; font-size: 0.9rem; }

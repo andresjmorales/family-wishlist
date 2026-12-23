@@ -61,6 +61,7 @@ export interface Item {
   favorite: boolean;
   addedBy: string;
   withdrawn: boolean;
+  canRestore: boolean; // only ever true when withdrawn
   ownerEditedAt: string | null;
   recipients: string[];
   /** null when the viewer is a recipient: they are never told about claims. */
@@ -81,6 +82,8 @@ export interface State {
   members: Member[];
   units: Unit[];
   items: Item[];
+  /** Gifts the viewer could put back and can't otherwise see. */
+  removed: Pick<Item, "id" | "title" | "isCard" | "recipients">[];
   rooms: Room[];
 }
 

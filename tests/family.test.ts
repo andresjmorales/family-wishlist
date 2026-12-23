@@ -8,6 +8,7 @@ import { db } from "@/server/db";
 import { createFamily, endSession, enterAs, lookupInvite, whoIs } from "@/server/identity";
 import { readMessages } from "@/server/messages";
 import { fillPictures } from "@/server/pictures";
+import { readUpload, saveUpload } from "@/server/uploads";
 import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
 import { cost, giftName, isTaken } from "@/lib/people";
@@ -488,5 +489,113 @@ describe("options and gift cards", () => {
     expect(giftName(card)).toBe("Bookshop gift card");
     expect(card.claims!.map((c) => cost(card, c))).toEqual([25, 40]);
     expect((await item("theo", "Bookshop"))!.claims).toBeNull();
+  });
+});
+
+describe("removing and putting back", () => {
+  const remove = async (n: Name, title: string) => { const i = (await item(n, title))!; await doAs(n, { type: "removeItem", itemId: i.id }); return i.id; };
+  const restore = (n: Name, itemId: string) => doAs(n, { type: "restoreItem", itemId });
+
+  it("gives an owner their gift back, claims and all, and looks the same either way", async () => {
+    await wish("theo", ["theo"], "Kettle");
+    await wish("theo", ["theo"], "Lamp");
+    await doAs("pat", { type: "claim", itemId: (await item("pat", "Kettle"))!.id, status: "purchased", withUnit: false });
+    const kettle = await remove("theo", "Kettle");
+    const lamp = await remove("theo", "Lamp");
+    const shape = (r: object) => Object.keys(r).sort().join();
+    const { removed, items } = await see("theo");
+    expect(items).toEqual([]);
+    expect(removed.map((r) => r.title).sort()).toEqual(["Kettle", "Lamp"]);
+    expect(shape(removed[0])).toBe(shape(removed[1]));
+    expect((await item("pat", "Kettle"))).toMatchObject({ withdrawn: true, canRestore: false });
+    expect(await item("pat", "Lamp")).toBeUndefined();
+    expect((await see("pat")).removed).toEqual([]);
+    await expect(restore("pat", kettle)).rejects.toThrow(/not here/);
+    await expect(restore("juno", lamp)).rejects.toThrow(/not here/);
+    await restore("theo", kettle);
+    await restore("theo", lamp);
+    await restore("theo", lamp);
+    expect((await see("theo")).removed).toEqual([]);
+    expect((await item("pat", "Kettle"))).toMatchObject({ withdrawn: false, claims: [{ status: "purchased" }] });
+  });
+
+  it("goes away completely when only the remover's household was getting it", async () => {
+    await wish("olive", ["theo"], "Mug");
+    await doAs("olive", { type: "claim", itemId: (await item("olive", "Mug"))!.id, status: "committed", withUnit: true });
+    const mug = await remove("olive", "Mug");
+    for (const n of ["olive", "max", "juno", "theo"] as const) expect(await item(n, "Mug"), n).toBeUndefined();
+    await restore("olive", mug);
+    expect((await claimOf("max", "Mug")).givers).toHaveLength(2);
+  });
+
+  it("stays up, marked, when someone else is getting it", async () => {
+    await wish("olive", ["theo"], "Mug");
+    await doAs("juno", { type: "claim", itemId: (await item("juno", "Mug"))!.id, status: "committed", withUnit: false });
+    await remove("olive", "Mug");
+    expect(await item("juno", "Mug")).toMatchObject({ withdrawn: true, canRestore: false });
+    expect(await item("olive", "Mug")).toMatchObject({ withdrawn: true, canRestore: true });
+  });
+
+  it("still tells an owner's own partner that their gift came off the list", async () => {
+    await wish("max", ["max"], "Watch");
+    await doAs("olive", { type: "claim", itemId: (await item("olive", "Watch"))!.id, status: "purchased", withUnit: false });
+    await remove("max", "Watch");
+    expect(await item("olive", "Watch")).toMatchObject({ withdrawn: true, canRestore: false });
+  });
+
+  it("keeps a removed surprise a secret, and lets its maker bring it back", async () => {
+    await doAs("olive", { type: "addItems", kind: "idea", recipients: [id("theo")], items: [{ title: "Trip" }], claim: { status: "committed", withUnit: true } });
+    const trip = await remove("olive", "Trip");
+    for (const n of ["olive", "max", "juno"] as const) expect(await item(n, "Trip"), n).toBeUndefined();
+    expect((await see("theo")).removed).toEqual([]);
+    await expect(restore("theo", trip)).rejects.toThrow(/not here/);
+    await restore("olive", trip);
+    expect((await claimOf("max", "Trip")).status).toBe("committed");
+  });
+
+  it("is final after 30 days, whether or not someone was getting it", async () => {
+    await wish("theo", ["theo"], "Kettle");
+    await wish("theo", ["theo"], "Lamp");
+    await wish("theo", ["theo"], "Sock");
+    await doAs("pat", { type: "claim", itemId: (await item("pat", "Kettle"))!.id, status: "purchased", withUnit: false });
+    const old = [await remove("theo", "Kettle"), await remove("theo", "Lamp")];
+    await db()`update wishlist.items set withdrawn_at = now() - interval '31 days' where id = any(${old}::uuid[])`;
+    expect((await see("theo")).removed).toEqual([]);
+    for (const i of old) await expect(restore("theo", i)).rejects.toThrow(/not here/);
+    await remove("theo", "Sock");
+    expect((await db()`select id from wishlist.items where id = any(${old}::uuid[])`).map((r) => r.id)).toEqual([old[0]]);
+  });
+});
+
+describe("pictures people add", () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(50)]);
+  const send = (n: Name, body: Buffer) => saveUpload(who[n], new Request("http://x.example/", { method: "POST", body: new Uint8Array(body) }));
+  const use = (n: Name, image: string) => doAs(n, { type: "addItems", kind: "wish", recipients: [id(n)], items: [{ title: "Vase", image }] });
+
+  it("keeps them within the family", async () => {
+    const image = await send("theo", jpeg);
+    await use("theo", image);
+    expect((await item("juno", "Vase"))!.image).toBe(image);
+    const key = image.split("/").pop()!;
+    expect(await readUpload(who.juno, key)).toMatchObject({ type: "image/jpeg", data: jpeg });
+    const sam = (await whoIs((await createFamily({ family: "Strangers", you: "Sam", others: [] })).token))!;
+    await expect(readUpload(sam, key)).rejects.toThrow(/isn't here/);
+    await expect(act(sam, Action.parse({ type: "addItems", kind: "wish", recipients: [sam.id], items: [{ title: "A", image }] }))).rejects.toThrow(/isn't here/);
+    await expect(readUpload(sam, "nonsense")).rejects.toThrow(/isn't here/);
+  });
+
+  it("only takes real pictures of a sensible size", async () => {
+    await expect(send("theo", Buffer.from("<svg onload=alert(1)>"))).rejects.toThrow(/doesn't look like/);
+    await expect(send("theo", Buffer.concat([jpeg, Buffer.alloc(700_000)]))).rejects.toThrow(/too big/);
+    expect(() => Action.parse({ type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "A", image: "/api/act" }] })).toThrow();
+  });
+
+  it("clears out ones nobody used, and keeps the rest", async () => {
+    const [used, unused] = [await send("theo", jpeg), await send("theo", jpeg)];
+    await use("theo", used);
+    await db()`update wishlist.uploads set created_at = now() - interval '2 days' where family_id = ${who.theo.familyId}`;
+    await send("theo", jpeg);
+    await readUpload(who.theo, used.split("/").pop()!);
+    await expect(readUpload(who.theo, unused.split("/").pop()!)).rejects.toThrow(/isn't here/);
   });
 });

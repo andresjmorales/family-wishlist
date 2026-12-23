@@ -38,6 +38,20 @@ export function Dialog({ title, onClose, closeLabel = "Close", children }: { tit
   );
 }
 
+/** Our own "are you sure?", since the browser's looks like it came from somewhere else. */
+export function Confirm({ title, yes, onYes, onClose, children }: { title: string; yes: string; onYes: () => unknown; onClose: () => void; children: React.ReactNode }) {
+  const { busy } = useFamily();
+  return (
+    <Dialog title={title} onClose={onClose} closeLabel={null}>
+      {children}
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button type="button" className="btn" autoFocus onClick={onClose}>Cancel</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={async () => { await onYes(); onClose(); }}>{yes}</button>
+      </div>
+    </Dialog>
+  );
+}
+
 /** A picture from a shop. Shops take pictures down, so it bows out if it won't load. */
 export function Picture({ src, sm }: { src: string; sm?: boolean }) {
   const [broken, setBroken] = useState("");

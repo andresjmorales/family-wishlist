@@ -11,8 +11,8 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 ## What it does
 
 - **No accounts.** Your family opens a private link and taps their name. Anyone can add a PIN.
-- **Surprises stay surprises.** You never see who claimed things on your own list, or that anyone has. If you remove something that's already been bought, the buyer is told and you aren't.
-- **Make your list in the app, or paste one from a Google Doc.** Links, notes and options come along, and prices and pictures are filled in when the shop shares them. Notes at the top cover the rest, like sizes.
+- **Surprises stay surprises.** You never see who claimed things on your own list, or that anyone has. If you remove something that's already been bought, the buyer is told and you aren't. Removed gifts can be put back for 30 days.
+- **Make your list in the app, or paste one from a Google Doc.** Links, notes and options come along, and prices and pictures are filled in when the shop shares them. When it doesn't, paste a picture or choose a photo. Notes at the top cover the rest, like sizes.
 - **Options and gift cards.** List a few you'd be happy with and say whether you want one or more. Gift cards have their own form, and several people can give one.
 - **"Sans" chats.** Every person's page has a chat beside it that everyone *except* them can read. Leave out two people, or message someone directly.
 - **Go in together.** Ask specific people, or let anyone join.
@@ -40,7 +40,7 @@ You need a Postgres database and somewhere to run Next.js. Both have free plans 
 - The invite link is the key to the whole family, addresses included. Share it like a house key. The organizer can replace it at any time; people already in stay in.
 - Without a PIN, anyone with the link can open the app as you. That's fine for most families. Set one if yours has a peeker.
 - Whoever runs the site can read the database, chats included.
-- Notifications travel through Google's, Apple's, Mozilla's or Microsoft's push services, encrypted. When you add a link, the site visits that page to read its name, price and picture. Pictures load straight from the shop, which isn't told what page you're on.
+- Notifications travel through Google's, Apple's, Mozilla's or Microsoft's push services, encrypted. When you add a link, the site visits that page to read its name, price and picture. Pictures load straight from the shop, which isn't told what page you're on. Pictures you add yourself are shrunk in your browser, which also drops details like where a photo was taken, and kept in your database.
 - This repository holds only code. Names, lists and addresses exist only in your database, and `.env` files are ignored by git.
 
 ## Run it locally

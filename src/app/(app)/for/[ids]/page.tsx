@@ -8,7 +8,7 @@ import { useFamily } from "@/components/family";
 import { Coverage, Gift } from "@/components/gift";
 import { ItemForm, PasteForm } from "@/components/item-form";
 import type { Member } from "@/lib/types";
-import { byId, forPath, current, isAway, isTaken, label, shortDate } from "@/lib/people";
+import { byId, forPath, current, giftName, isAway, isTaken, label, shortDate } from "@/lib/people";
 
 export default function PersonPage() {
   const { s, pinRoom, say } = useFamily();
@@ -93,9 +93,31 @@ export default function PersonPage() {
             : <div className="empty"><p>{show !== "all" ? "Nothing here with that filter." : "No surprises planned yet, or none you can see."}</p></div>}
         </section>
       )}
+      <Removed ids={ids} />
       {dialog === "add" && <ItemForm recipients={ids} onClose={() => setDialog(null)} />}
       {dialog === "paste" && <PasteForm recipients={ids} onClose={() => setDialog(null)} />}
     </div>
+  );
+}
+
+/** Gifts this person took off this page, in case they want them back. */
+function Removed({ ids }: { ids: string[] }) {
+  const { s, act, busy } = useFamily();
+  const list = s.removed.filter((i) => ids.every((r) => i.recipients.includes(r)));
+  if (!list.length) return null;
+  return (
+    <details className="removed">
+      <summary>Removed ({list.length})</summary>
+      <div className="card">
+        {list.map((i) => (
+          <div key={i.id} className="plan-row">
+            <b>{giftName(i)}</b>
+            <button className="btn sm" disabled={busy} onClick={() => act({ type: "restoreItem", itemId: i.id })}>Put it back</button>
+          </div>
+        ))}
+      </div>
+      <p className="small muted">Only you can see this list. Gifts leave it after 30 days.</p>
+    </details>
   );
 }
 
