@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useRef } from "react";
 import { byId, current, forPath, label, sameSet } from "@/lib/people";
 import { Swatch, Swatches } from "./bits";
+import { switchPerson } from "./device";
+import type { Member } from "@/lib/types";
 import { useFamily } from "./family";
 import { RoomView, roomTitle, unreadIn } from "./room";
 
@@ -56,6 +59,10 @@ export function Frame({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </nav>
+      <header className="bar no-print">
+        <Link href="/" className="family">{s.family.name}</Link>
+        <Badge me={me} />
+      </header>
       <main className="main">{children}</main>
       {dock && (
         <aside className={`dock no-print${dockOpen ? "" : " closed"}`}>
@@ -81,5 +88,22 @@ export function Frame({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
     </div>
+  );
+}
+
+/** Always on screen, so nobody has to wonder whose name they're using. */
+function Badge({ me }: { me: Member }) {
+  const menu = useRef<HTMLDivElement>(null);
+  const close = () => menu.current?.hidePopover();
+  return (
+    <>
+      <button className="pick badge" popoverTarget="you" aria-label={`Signed in as ${me.name}`}><Swatch wrap={me.wrap} />{me.name}</button>
+      <div id="you" ref={menu} popover="auto" className="you">
+        <p className="small muted">Every tab in this browser is signed in as {me.name}.</p>
+        <Link href={forPath([me.id])} className="navlink" onClick={close}>Your wishlist</Link>
+        <Link href="/people" className="navlink" onClick={close}>Your details and PIN</Link>
+        <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
+      </div>
+    </>
   );
 }

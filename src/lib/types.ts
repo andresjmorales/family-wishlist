@@ -11,7 +11,7 @@ export interface Member {
   wrap: number;
   address: string;
   homeFrom: string | null; // YYYY-MM-DD
-  about: string;
+  about: string; // the notes at the top of their wishlist
   hasPin: boolean;
   isOrganizer: boolean;
   archived: boolean;
@@ -38,9 +38,10 @@ export interface Claim {
 export interface Item {
   id: string;
   kind: "wish" | "idea";
-  audience: "family" | "unit";
+  audience: "family" | "unit" | "me"; // me: only whoever added it
   title: string;
   url: string | null;
+  image: string | null;
   price: number | null;
   notes: string;
   favorite: boolean;

@@ -16,6 +16,7 @@ const url = text(2000)
   .refine((u) => u === "" || /^https?:\/\/[^\s]+$/i.test(u), "Links need to start with http:// or https://")
   .transform((u) => u || null)
   .nullable();
+const image = text(2000).regex(/^https:\/\/[^\s"'<>]+$/i, "A picture's address needs to start with https://").nullable().optional();
 const price = z.number().min(0).max(1_000_000).nullable();
 const status = z.enum(["thinking", "committed", "purchased", "given"]);
 const delivery = z.enum(["wrap", "printout"]);
@@ -26,11 +27,11 @@ export const Action = z.discriminatedUnion("type", [
     type: z.literal("addItems"),
     recipients: ids.refine((r) => r.length > 0, "Pick who it's for."),
     kind: z.enum(["wish", "idea"]),
-    audience: z.enum(["family", "unit"]).default("family"),
-    items: z.array(z.object({ title, url: url.default(null), price: price.default(null), notes: text(1000).default(""), favorite: z.boolean().default(false) })).min(1).max(200),
+    audience: z.enum(["family", "unit", "me"]).default("family"),
+    items: z.array(z.object({ title, url: url.default(null), price: price.default(null), image, notes: text(1000).default(""), favorite: z.boolean().default(false) })).min(1).max(200),
     claim: z.object({ status, delivery: delivery.default("wrap"), withUnit: z.boolean() }).nullable().default(null),
   }),
-  z.object({ type: z.literal("editItem"), itemId: id, title, url, price, notes: text(1000), favorite: z.boolean(), audience: z.enum(["family", "unit"]).optional(), recipients: ids.optional() }),
+  z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), audience: z.enum(["family", "unit", "me"]).optional(), recipients: ids.optional() }),
   z.object({ type: z.literal("removeItem"), itemId: id }),
 
   z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), withUnit: z.boolean(), alongside: z.boolean().default(false) }),
@@ -46,7 +47,8 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("markRead"), kind: z.enum(["sans", "dm"]), memberIds: ids, lastId: z.number().int() }),
 
   z.object({ type: z.literal("addMember"), name }),
-  z.object({ type: z.literal("editMember"), memberId: id, name, address: text(500), homeFrom: z.iso.date().nullable(), about: text(1000), wrap: z.number().int().min(0).max(WRAPS - 1) }),
+  z.object({ type: z.literal("editMember"), memberId: id, name, address: text(500), homeFrom: z.iso.date().nullable(), about: text(2000), wrap: z.number().int().min(0).max(WRAPS - 1) }),
+  z.object({ type: z.literal("editNotes"), memberId: id, about: text(2000) }),
   z.object({ type: z.literal("removeMember"), memberId: id }),
   z.object({ type: z.literal("setPin"), pin: pin.nullable() }),
   z.object({ type: z.literal("clearPin"), memberId: id }),
@@ -170,6 +172,9 @@ function checkRoom(ctx: Ctx, kind: "sans" | "dm", memberIds: string[]) {
   if (kind === "dm" && memberIds.length < 2) throw new UserError("Pick someone to message.");
 }
 
+/** Someone already found, or chose to leave out, the picture. Otherwise it gets looked up later. */
+const lookedAt = (image: string | null | undefined) => (image === undefined ? null : new Date());
+
 /* ---------- the changes themselves ---------- */
 
 async function run(ctx: Ctx, a: Action): Promise<void> {
@@ -180,17 +185,23 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (a.recipients.includes(me.id) && (a.kind === "idea" || a.claim)) throw new UserError("You can only add wishes for yourself, not surprises.");
       const audience = a.kind === "wish" ? "family" : a.audience;
       for (const i of a.items) {
-        const [row] = await tx`insert into wishlist.items (family_id, kind, audience, title, url, price, notes, favorite, added_by)
-          values (${familyId}, ${a.kind}, ${audience}, ${i.title}, ${i.url}, ${i.price}, ${i.notes}, ${i.favorite}, ${me.id}) returning id`;
+        const [row] = await tx`insert into wishlist.items (family_id, kind, audience, title, url, price, image, looked_at, notes, favorite, added_by)
+          values (${familyId}, ${a.kind}, ${audience}, ${i.title}, ${i.url}, ${i.price}, ${i.image ?? null}, ${lookedAt(i.image)}, ${i.notes}, ${i.favorite}, ${me.id}) returning id`;
         for (const r of a.recipients) await tx`insert into wishlist.item_recipients (item_id, member_id) values (${row.id}, ${r})`;
-        if (a.claim) await makeClaim(ctx, { id: row.id, recipients: a.recipients }, a.claim);
+        // Counting my partner in would show it to them.
+        if (a.claim) await makeClaim(ctx, { id: row.id, recipients: a.recipients }, { ...a.claim, withUnit: a.claim.withUnit && audience !== "me" });
       }
       return;
     }
     case "editItem": {
       const item = await getItem(ctx, a.itemId);
       const mine = isRecipient(me, item);
-      await tx`update wishlist.items set title = ${a.title}, url = ${a.url}, price = ${a.price}, notes = ${a.notes},
+      // No word on the picture: keep it, unless the link now points somewhere else.
+      const sameLink = tx`url is not distinct from ${a.url}`;
+      await tx`update wishlist.items set
+        image = ${a.image !== undefined ? a.image : tx`case when ${sameLink} then image end`},
+        looked_at = ${a.image !== undefined ? tx`now()` : tx`case when ${sameLink} then looked_at end`},
+        title = ${a.title}, url = ${a.url}, price = ${a.price}, notes = ${a.notes},
         favorite = ${a.favorite}, owner_edited_at = ${mine ? tx`now()` : tx`owner_edited_at`} where id = ${item.id}`;
       // Recipients can't change who it's for: any refusal we'd have to give
       // ("Dad is already getting this") would spoil the surprise.
@@ -198,6 +209,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         tell(ctx, item.participants, `${me.name} edited their wishlist`, "They changed something you're getting.", pageFor(item.recipients));
         return;
       }
+      if (a.audience === "me" && item.audience !== "me" && item.addedBy !== me.id) throw new UserError(`Only ${ctx.people.get(item.addedBy)?.name ?? "whoever added it"} can make this one private.`);
       if (a.audience && item.kind === "idea") await tx`update wishlist.items set audience = ${a.audience} where id = ${item.id}`;
       if (a.recipients) {
         checkPeople(ctx, a.recipients);
@@ -373,6 +385,10 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         about = ${a.about}, wrap = ${a.wrap} where id = ${a.memberId}`;
       return;
     }
+    case "editNotes":
+      checkPeople(ctx, [a.memberId]);
+      await tx`update wishlist.members set about = ${a.about} where id = ${a.memberId}`;
+      return;
     case "removeMember":
       mustOrganize(me);
       checkPeople(ctx, [a.memberId]);

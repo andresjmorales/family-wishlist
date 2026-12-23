@@ -36,7 +36,7 @@ export function RoomView({ room, item = null, onClose, closeLabel = "Close", clo
     let live = true;
     call<Message[]>(`/api/messages?kind=${room.kind}&ids=${ids}`)
       .then((m) => live && setMessages(m))
-      .catch((e) => live && say(e.message));
+      .catch((e) => live && e.code !== "switched" && say(e.message));
     return () => { live = false; };
   }, [room.kind, ids, lastAt, say]);
 

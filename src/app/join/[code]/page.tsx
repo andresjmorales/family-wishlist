@@ -1,17 +1,25 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { JoinForm } from "@/components/doors";
+import { preview } from "@/lib/preview";
 import { lookupInvite } from "@/server/identity";
+import { cache } from "react";
 
 export const dynamic = "force-dynamic";
+const lookup = cache(lookupInvite);
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
-  return { manifest: `/open/${encodeURIComponent((await params).code)}/manifest.webmanifest` };
+  const { code } = await params;
+  const family = await lookup(code);
+  return {
+    ...preview(family ? `${family.name} on Hushlist` : "Hushlist", "Tap your name to see everyone's wishlists. No account needed."),
+    manifest: `/open/${encodeURIComponent(code)}/manifest.webmanifest`,
+  };
 }
 
 export default async function Join({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
-  const family = await lookupInvite(code);
+  const family = await lookup(code);
   if (!family) {
     return (
       <main className="door">

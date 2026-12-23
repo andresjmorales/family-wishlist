@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { label, us } from "@/lib/people";
 import { parseList, richTextToLines, type ParsedItem } from "@/lib/parse-list";
 import type { Delivery, Item, Status } from "@/lib/types";
-import { Dialog, PickPeople } from "./bits";
+import { Dialog, Picture, PickPeople } from "./bits";
 import { call, useFamily } from "./family";
 
 export function parsePrice(raw: string): number | null | undefined {
@@ -20,8 +20,8 @@ function fixUrl(raw: string): string {
   return t && !/^[a-z][a-z0-9+.-]*:/i.test(t) ? `https://${t}` : t;
 }
 
-interface Found { title: string | null; price: number | null }
-const lookUp = (url: string) => call<Found>("/api/link", { url }).catch((): Found => ({ title: null, price: null }));
+interface Found { title: string | null; price: number | null; image: string | null }
+const lookUp = (url: string) => call<Found>("/api/link", { url }).catch((): Found => ({ title: null, price: null, image: null }));
 
 export function ItemForm({ recipients: initial, item, onClose }: { recipients: string[]; item?: Item; onClose: () => void }) {
   const { s, act, busy, say } = useFamily();
@@ -29,18 +29,23 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
   const myUnit = us(s);
   const [recipients, setRecipients] = useState(initial);
   const [kind, setKind] = useState<"wish" | "idea">(item?.kind ?? (forMe ? "wish" : "idea"));
-  const [audience, setAudience] = useState(item?.audience ?? "family");
+  const [audiencePick, setAudience] = useState(item?.audience ?? "family");
   const [title, setTitle] = useState(item?.title ?? "");
   const [url, setUrl] = useState(item?.url ?? "");
   const [price, setPrice] = useState(item?.price?.toString() ?? "");
   const [looking, setLooking] = useState<"" | "busy" | "found" | "none">("");
   const looked = useRef(item?.url ?? "");
+  // undefined: no opinion, so the server looks for one. null: they don't want one.
+  const [image, setImage] = useState<string | null | undefined>(item?.image ?? undefined);
+  const [addingImage, setAddingImage] = useState(false);
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [favorite, setFavorite] = useState(item?.favorite ?? false);
   const [status, setStatus] = useState<Status | "">("committed");
   const [withUnit, setWithUnit] = useState(true);
   const [delivery, setDelivery] = useState<Delivery>("wrap");
   const givingUnit = myUnit.filter((m) => !recipients.includes(m));
+  // With nobody else in the household to share it with, "just us" is "just me".
+  const audience = audiencePick === "unit" && givingUnit.length < 2 ? "me" : audiencePick;
   const them = recipients.length ? label(s, recipients) : "them";
 
   // Fills in blanks only; never overwrites what someone typed.
@@ -53,6 +58,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
     if (looked.current !== link) return;
     if (got.title) setTitle((t) => t || got.title!);
     if (got.price !== null) setPrice((p) => p || String(got.price));
+    if (got.image) setImage((i) => (!i || i === item?.image ? got.image : i));
     setLooking(got.price !== null ? "found" : "none");
   }
 
@@ -60,12 +66,15 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
     e.preventDefault();
     const amount = parsePrice(price);
     if (amount === undefined) return say("That price doesn't look like a number.");
-    const fields = { title, url: fixUrl(url), price: amount, notes, favorite };
+    const link = fixUrl(url);
+    // The old picture doesn't belong to a new link.
+    const stale = !!item?.image && image === item.image && link !== (item.url ?? "");
+    const fields = { title, url: link, price: amount, image: stale ? undefined : image === null ? null : image?.trim() || undefined, notes, favorite };
     const ok = item
       ? await act({ type: "editItem", itemId: item.id, ...fields, ...(forMe ? {} : { audience, recipients }) })
       : await act({
           type: "addItems", recipients, kind, audience, items: [fields],
-          claim: kind === "idea" && status ? { status, delivery, withUnit } : null,
+          claim: kind === "idea" && status ? { status, delivery, withUnit: withUnit && audience !== "me" } : null,
         });
     if (ok) onClose();
   }
@@ -99,6 +108,12 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
         </div>
         <label className="field">What is it?<input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} /></label>
         <label className="field">Price<input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder="Optional, a rough guess is fine" /></label>
+        {image && !addingImage ? (
+          <div className="row"><Picture src={image} /><button type="button" className="btn sm" onClick={() => setImage(null)}>Remove picture</button></div>
+        ) : addingImage ? (
+          <label className="field">Picture address<small>On a computer, right-click the picture on the shop&apos;s page and copy its address.</small>
+            <input value={image ?? ""} inputMode="url" maxLength={2000} placeholder="https://" autoFocus onChange={(e) => setImage(e.target.value)} onBlur={() => setAddingImage(false)} /></label>
+        ) : <div><button type="button" className="btn sm" onClick={() => setAddingImage(true)}>Add a picture</button></div>}
         <label className="field">Notes<textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Size, color, which one exactly" maxLength={1000} /></label>
         {kind === "wish" && <label className="check"><input type="checkbox" checked={favorite} onChange={(e) => setFavorite(e.target.checked)} />This is a favorite</label>}
 
@@ -108,7 +123,8 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
           <fieldset>
             <legend>Who can see this idea?</legend>
             <label className="check"><input type="radio" name="aud" checked={audience === "family"} onChange={() => setAudience("family")} />Everyone but {them}</label>
-            <label className="check"><input type="radio" name="aud" checked={audience === "unit"} onChange={() => setAudience("unit")} />{givingUnit.length > 1 ? `Just ${label(s, givingUnit)}` : "Just me"}</label>
+            {givingUnit.length > 1 && <label className="check"><input type="radio" name="aud" checked={audience === "unit"} onChange={() => setAudience("unit")} />Just {label(s, givingUnit)}</label>}
+            {(!item || item.addedBy === s.me || item.audience === "me") && <label className="check"><input type="radio" name="aud" checked={audience === "me"} onChange={() => setAudience("me")} />{item && item.addedBy !== s.me ? "Private" : "Just me"}</label>}
           </fieldset>
         )}
         {kind === "idea" && !item && (
@@ -122,7 +138,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
                 <option value="">Just an idea, anyone can have it</option>
               </select>
             </label>
-            {status && givingUnit.length > 1 && <label className="check"><input type="checkbox" checked={withUnit} onChange={(e) => setWithUnit(e.target.checked)} />From {label(s, givingUnit)} together</label>}
+            {status && audience !== "me" && givingUnit.length > 1 && <label className="check"><input type="checkbox" checked={withUnit} onChange={(e) => setWithUnit(e.target.checked)} />From {label(s, givingUnit)} together</label>}
             {status && <label className="check"><input type="checkbox" checked={delivery === "printout"} onChange={(e) => setDelivery(e.target.checked ? "printout" : "wrap")} />Give a printed card now, ship the gift to them later</label>}
           </>
         )}
@@ -136,7 +152,7 @@ export function PasteForm({ recipients, onClose }: { recipients: string[]; onClo
   const { s, act, busy, say } = useFamily();
   const forMe = recipients.includes(s.me);
   const [text, setText] = useState("");
-  const [found, setFound] = useState<(ParsedItem & { keep: boolean; priceText: string })[] | null>(null);
+  const [found, setFound] = useState<(ParsedItem & { keep: boolean; priceText: string; image?: string })[] | null>(null);
   const whose = forMe && recipients.length === 1 ? "your" : `${label(s, recipients)}'s`;
 
   function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
@@ -163,6 +179,7 @@ export function PasteForm({ recipients, onClose }: { recipients: string[]; onClo
           ...x,
           title: got.title && x.title === p.title && p.title.startsWith("Something from ") ? got.title : x.title,
           priceText: x.priceText || (got.price?.toString() ?? ""),
+          image: got.image ?? undefined,
         }) ?? null);
         setLeft((n) => Math.max(0, n - 1));
       }
@@ -172,7 +189,7 @@ export function PasteForm({ recipients, onClose }: { recipients: string[]; onClo
 
   const kept = found?.filter((f) => f.keep && f.title.trim()) ?? [];
   async function save() {
-    const items = kept.map((f) => ({ title: f.title, url: f.url, price: parsePrice(f.priceText) }));
+    const items = kept.map((f) => ({ title: f.title, url: f.url, price: parsePrice(f.priceText), image: f.image }));
     if (items.some((i) => i.price === undefined)) return say("One of those prices doesn't look like a number.");
     if (await act({ type: "addItems", kind: "wish", recipients, items: items as { title: string; url: string | null; price: number | null }[] })) onClose();
   }
@@ -198,7 +215,7 @@ export function PasteForm({ recipients, onClose }: { recipients: string[]; onClo
                   <input type="checkbox" checked={f.keep} aria-label={`Keep ${f.title}`} onChange={(e) => set({ keep: e.target.checked })} />
                   <input value={f.title} aria-label="Item" maxLength={200} onChange={(e) => set({ title: e.target.value })} />
                   <input value={f.priceText} aria-label="Price" placeholder="$" inputMode="decimal" onChange={(e) => set({ priceText: e.target.value })} />
-                  {f.url && <span className="small muted">{f.url}</span>}
+                  {f.url && <a className="small" href={f.url} target="_blank" rel="noreferrer noopener" title={f.url}>{f.url.replace(/^https?:\/\/(www\.)?/, "")}</a>}
                 </div>
               );
             })}

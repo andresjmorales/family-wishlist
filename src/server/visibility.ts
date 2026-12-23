@@ -3,7 +3,7 @@
 
 export interface VisItem {
   kind: "wish" | "idea";
-  audience: "family" | "unit";
+  audience: "family" | "unit" | "me";
   addedBy: string;
   withdrawn: boolean;
   recipients: string[];
@@ -28,7 +28,7 @@ export function canSeeItem(viewer: Viewer, item: VisItem, unitOf: (id: string) =
   if (item.withdrawn && item.participants.length === 0) return false;
   if (item.audience === "family") return true;
   if (item.addedBy === viewer.id || item.participants.includes(viewer.id)) return true;
-  return viewer.unitId !== null && unitOf(item.addedBy) === viewer.unitId;
+  return item.audience === "unit" && viewer.unitId !== null && unitOf(item.addedBy) === viewer.unitId;
 }
 
 export function canSeeClaims(viewer: Viewer, item: { recipients: string[] }): boolean {

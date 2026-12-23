@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Swatches } from "@/components/bits";
+import { useState } from "react";
+import { GiveAs, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle } from "@/components/gift";
 import { byId, forPath, giversIn, label, money, us } from "@/lib/people";
@@ -48,10 +49,7 @@ export default function Store() {
                         {claim.note && <p className="small notes">{claim.note}</p>}
                       </div>
                       {mineHere ? <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, inStore: false })}>Take it back</button> : (
-                        <div className="row">
-                          <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: true })}>{takers.length > 1 ? "We'll take it" : "I'll take it"}</button>
-                          {takers.length > 1 && <button className="btn sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: false })}>Just me</button>}
-                        </div>
+                        <Take claimId={claim.id} team={takers} />
                       )}
                     </div>
                   </li>
@@ -92,6 +90,18 @@ export default function Store() {
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+function Take({ claimId, team }: { claimId: string; team: string[] }) {
+  const { act, busy } = useFamily();
+  const [soloPick, setSolo] = useState(false);
+  const solo = soloPick || team.length < 2;
+  return (
+    <div className="row">
+      <GiveAs team={team} solo={solo} onChange={setSolo} />
+      <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, withUnit: !solo })}>{solo ? "I'll take it" : "We'll take it"}</button>
     </div>
   );
 }

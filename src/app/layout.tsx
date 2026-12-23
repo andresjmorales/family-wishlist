@@ -1,11 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource-variable/figtree";
+import { preview } from "@/lib/preview";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Hushlist",
-  description: "Everyone's wishlists in one place, without spoiling the surprise.",
+  ...preview("Hushlist", "Everyone's wishlists in one place, without spoiling the surprise."),
   appleWebApp: { capable: true, title: "Hushlist" },
   robots: { index: false, follow: false },
 };

@@ -7,6 +7,7 @@ import { Action, act, type ActionInput } from "@/server/actions";
 import { db } from "@/server/db";
 import { createFamily, endSession, enterAs, lookupInvite, whoIs } from "@/server/identity";
 import { readMessages } from "@/server/messages";
+import { fillPictures } from "@/server/pictures";
 import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
 
@@ -214,7 +215,7 @@ describe("getting in", () => {
     await doAs("pat", { type: "setPin", pin: "4821" });
     await expect(enterAs(code, { memberId: id("pat") })).rejects.toThrow(/set a PIN/);
     const { token } = await enterAs(code, { memberId: id("pat"), pin: "4821" });
-    expect(await whoIs(token)).toEqual(who.pat);
+    expect(await whoIs(token)).toMatchObject(who.pat);
   });
 
   it("locks after repeated wrong PINs, and the organizer can clear one", async () => {
@@ -316,5 +317,95 @@ describe("notifications", () => {
     const keys = { p256dh: "B".repeat(87), auth: "a".repeat(22) };
     for (const endpoint of ["https://evil.example/x", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com.evil.example/x", "https://fcm.googleapis.com:8443/x"]) expect(Subscription.safeParse({ endpoint, keys }).success, endpoint).toBe(false);
     for (const endpoint of ["https://web.push.apple.com/x", "https://updates.push.services.mozilla.com/x", "https://wns2-par02p.notify.windows.com/x"]) expect(Subscription.safeParse({ endpoint, keys }).success, endpoint).toBe(true);
+  });
+});
+
+describe("pictures and notes", () => {
+  const pic = "https://cdn.example/tent.jpg";
+  const add = (more: object) => doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Tent", url: "https://shop.example/tent", ...more }] });
+  const looks: string[] = [];
+  const look = async (url: string) => { looks.push(url); return { title: null, price: null, image: pic }; };
+  const fill = () => fillPictures(who.theo.familyId, look);
+  beforeEach(() => { looks.length = 0; });
+
+  it("looks each link up once, and shows everyone the picture", async () => {
+    await add({});
+    const before = (await see("theo")).rev;
+    await Promise.all([fill(), fill()]);
+    await fill();
+    expect(looks).toEqual(["https://shop.example/tent"]);
+    expect((await item("theo", "Tent"))!.image).toBe(pic);
+    expect((await see("juno")).rev).toBeGreaterThan(before);
+  });
+
+  it("respects a picture someone picked or removed, until the link changes", async () => {
+    await add({ image: null });
+    await fill();
+    expect(looks).toEqual([]);
+    const t = (await item("theo", "Tent"))!;
+    const edit = { type: "editItem", itemId: t.id, title: "Tent", price: null, notes: "", favorite: false } as const;
+    await doAs("theo", { ...edit, url: t.url!, image: "https://cdn.example/mine.jpg" });
+    await doAs("theo", { ...edit, url: t.url!, notes: "Green" });
+    await fill();
+    expect((await item("theo", "Tent"))!.image).toBe("https://cdn.example/mine.jpg");
+    await doAs("theo", { ...edit, url: "https://shop.example/other" });
+    expect((await item("theo", "Tent"))!.image).toBeNull();
+    await fill();
+    expect((await item("theo", "Tent"))!.image).toBe(pic);
+  });
+
+  it("only takes secure web addresses for pictures", async () => {
+    for (const image of ["http://cdn.example/a.jpg", "javascript:alert(1)", "https://x.example/a\"onerror="])
+      expect(() => Action.parse({ type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "A", image }] })).toThrow();
+  });
+
+  it("saves wishlist notes without touching anything else", async () => {
+    const me = () => see("juno").then((s) => s.members.find((m) => m.id === id("theo"))!);
+    const before = await me();
+    await doAs("theo", { type: "editNotes", memberId: id("theo"), about: "No more mugs" });
+    expect(await me()).toEqual({ ...before, about: "No more mugs" });
+  });
+});
+
+describe("giving on your own", () => {
+  const secret = (audience: "me" | "unit", withUnit = true) =>
+    doAs("olive", { type: "addItems", kind: "idea", audience, recipients: [id("theo")], items: [{ title: "Poster" }], claim: { status: "committed", withUnit } });
+
+  it("keeps a just-me idea from everyone, partner included", async () => {
+    await secret("me");
+    expect((await claimOf("olive", "Poster")).givers.map((g) => g.memberId)).toEqual([id("olive")]);
+    for (const n of ["max", "juno", "theo", "pat"] as const) expect(await item(n, "Poster"), n).toBeUndefined();
+    const itemId = (await item("olive", "Poster"))!.id;
+    await expect(doAs("max", { type: "claim", itemId, status: "thinking", withUnit: false })).rejects.toThrow(/not here/);
+  });
+
+  it("opens it up again to whoever they bring in or share it with", async () => {
+    await secret("me");
+    const c = await claimOf("olive", "Poster");
+    await doAs("olive", { type: "invite", claimId: c.id, memberId: id("juno") });
+    expect(await item("juno", "Poster")).toBeDefined();
+    expect(await item("max", "Poster")).toBeUndefined();
+    await doAs("olive", { type: "editItem", itemId: (await item("olive", "Poster"))!.id, title: "Poster", url: null, price: null, notes: "", favorite: false, audience: "unit" });
+    expect(await item("max", "Poster")).toBeDefined();
+    expect(await item("pat", "Poster")).toBeUndefined();
+  });
+
+  it("won't let a partner make someone else's idea private", async () => {
+    await secret("unit", false);
+    const edit = { type: "editItem", itemId: (await item("max", "Poster"))!.id, title: "Poster", url: null, price: null, notes: "", favorite: false } as const;
+    await expect(doAs("max", { ...edit, audience: "me" })).rejects.toThrow(/Only Olive/);
+  });
+
+  it("can think, join and take from the store without signing up a partner", async () => {
+    await wish("theo", ["theo"], "Tent");
+    const itemId = (await item("olive", "Tent"))!.id;
+    await doAs("juno", { type: "claim", itemId, status: "thinking", withUnit: false });
+    const c = await claimOf("juno", "Tent");
+    await doAs("juno", { type: "editClaim", claimId: c.id, openToJoin: true });
+    await doAs("olive", { type: "joinClaim", claimId: c.id, withUnit: false });
+    expect((await claimOf("max", "Tent")).givers.map((g) => g.memberId).sort()).toEqual([id("juno"), id("olive")].sort());
+    await doAs("juno", { type: "editClaim", claimId: c.id, inStore: true });
+    await doAs("max", { type: "takeFromStore", claimId: c.id, withUnit: false });
+    expect((await claimOf("max", "Tent")).givers.map((g) => g.memberId)).toEqual([id("max")]);
   });
 });

@@ -31,6 +31,12 @@ export async function dropPush() {
   await (await reg?.pushManager.getSubscription())?.unsubscribe();
 }
 
+export async function switchPerson() {
+  await dropPush().catch(() => {});
+  await call("/api/leave", {}).catch(() => {});
+  location.href = "/";
+}
+
 export function ThisDevice() {
   const { say } = useFamily();
   const [info, setInfo] = useState<{ key: string; on: boolean } | null>(null);

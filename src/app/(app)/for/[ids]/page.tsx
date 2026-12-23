@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { Dialog, Linked } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { Coverage, Gift } from "@/components/gift";
 import { ItemForm, PasteForm } from "@/components/item-form";
+import type { Member } from "@/lib/types";
 import { byId, forPath, current, isAway, isTaken, label, shortDate } from "@/lib/people";
 
 export default function PersonPage() {
@@ -46,15 +48,19 @@ export default function PersonPage() {
         </div>
       )}
 
+      {people.some((m) => m.about || people.length === 1) && (
+        <div className="stack">{people.map((m) => <WishlistNotes key={m.id} m={m} alone={people.length === 1} />)}</div>
+      )}
+
       {mineToo ? (
         <p className="muted">{onlyMe ? "This is your own list, so you only see what's on it. Whatever people are planning stays hidden from you." : `Wishes you share with ${label(s, ids.filter((i) => i !== s.me))}. Anything planned for the two of you stays hidden.`}</p>
       ) : (
         <div className="stack">
           <Coverage ids={ids} items={all} />
-          {people.some((m) => m.about || m.address || isAway(m)) && (
+          {people.some((m) => m.address || isAway(m)) && (
             <div className="facts-strip">
               {people.map((m) => (
-                <PersonFacts key={m.id} heading={people.length > 1 ? m.name : ""} about={m.about} address={m.address} away={isAway(m) ? m.homeFrom : null}
+                <PersonFacts key={m.id} heading={people.length > 1 ? m.name : ""} address={m.address} away={isAway(m) ? m.homeFrom : null}
                   onCopy={() => navigator.clipboard.writeText(m.address).then(() => say("Address copied"), () => say("Couldn't copy it. Select the address instead."))} />
               ))}
             </div>
@@ -93,10 +99,36 @@ export default function PersonPage() {
   );
 }
 
-function PersonFacts({ heading, about, address, away, onCopy }: { heading: string; about: string; address: string; away: string | null; onCopy: () => void }) {
+/** What someone wants everyone to know before they shop. */
+function WishlistNotes({ m, alone }: { m: Member; alone: boolean }) {
+  const { s, act, busy } = useFamily();
+  const [text, setText] = useState<string | null>(null);
+  const isMe = m.id === s.me;
+  if (!m.about && !alone) return null;
   return (
     <>
-      {about && <div><dl><dt>{heading ? `${heading}: good to know` : "Good to know"}</dt><dd>{about}</dd></dl></div>}
+      {m.about ? (
+        <section className="card stack" style={{ gap: "0.4rem" }}>
+          <div className="spread"><h2>{isMe ? "Your notes" : `${m.name}'s notes`}</h2><button className="btn quiet sm" onClick={() => setText(m.about)}>Edit notes</button></div>
+          <p className="notes"><Linked text={m.about} /></p>
+        </section>
+      ) : <div><button className="btn sm" onClick={() => setText("")}>{isMe ? "Add notes to the top of your list" : `Add notes for ${m.name}'s list`}</button></div>}
+      {text !== null && (
+        <Dialog title={isMe ? "Your notes" : `${m.name}'s notes`} onClose={() => setText(null)}>
+          <form className="stack" onSubmit={async (e) => { e.preventDefault(); if (await act({ type: "editNotes", memberId: m.id, about: text })) setText(null); }}>
+            <label className="field">What should people know before they shop?<small>{isMe ? "The whole family can see this." : `The whole family can see this, ${m.name} included, so no spoilers.`}</small>
+              <textarea rows={6} autoFocus value={text} maxLength={2000} placeholder="Shirts M, shoes 10. No more mugs. Used is fine." onChange={(e) => setText(e.target.value)} /></label>
+            <div><button className="btn primary" disabled={busy}>Save notes</button></div>
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function PersonFacts({ heading, address, away, onCopy }: { heading: string; address: string; away: string | null; onCopy: () => void }) {
+  return (
+    <>
       {(address || away) && (
         <div>
           <dl><dt>{heading ? `${heading}: ship to` : "Ship to"}</dt><dd>{address || "No address yet"}</dd></dl>

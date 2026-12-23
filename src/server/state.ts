@@ -107,6 +107,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       audience: i.audience,
       title: i.title,
       url: i.url,
+      image: i.image,
       price: i.price === null ? null : Number(i.price),
       notes: i.notes,
       favorite: i.favorite,

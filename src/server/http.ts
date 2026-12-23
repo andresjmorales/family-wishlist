@@ -1,6 +1,7 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
+import { cache } from "react";
 import { z } from "zod";
 import { UserError } from "./db";
 import { whoIs } from "./identity";
@@ -16,9 +17,7 @@ export async function sessionToken() {
 export async function rememberedFamily() {
   return (await cookies()).get(FAMILY)?.value;
 }
-export async function me(): Promise<Me | null> {
-  return whoIs(await sessionToken());
-}
+export const me = cache(async () => whoIs(await sessionToken()));
 
 export async function remember(token: string, code: string) {
   const jar = await cookies();
@@ -45,5 +44,9 @@ export async function answer(fn: () => Promise<unknown>): Promise<Response> {
 export async function requireMe(): Promise<Me> {
   const m = await me();
   if (!m) throw new UserError("Tell us who you are first.", 401);
+  // Tabs share one sign-in. A tab still showing the last person must not read
+  // or save anything as this one.
+  const shown = (await headers()).get("x-viewer");
+  if (shown && shown !== m.id) throw new UserError(`This browser is now signed in as ${m.name}.`, 409, "switched");
   return m;
 }
