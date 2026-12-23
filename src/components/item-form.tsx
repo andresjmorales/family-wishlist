@@ -152,9 +152,9 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
             <label className="field">
               Where are you with it?
               <select value={status} onChange={(e) => setStatus(e.target.value as Status | "")}>
-                <option value="committed">Committed: definitely giving this</option>
+                <option value="committed">Claimed: definitely giving this</option>
                 <option value="purchased">Already purchased</option>
-                <option value="thinking">Thinking about it</option>
+                <option value="thinking">Maybe: still thinking about it</option>
                 <option value="">Just an idea, anyone can have it</option>
               </select>
             </label>

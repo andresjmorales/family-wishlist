@@ -66,6 +66,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .btn:hover { border-color: var(--muted); }
 .btn.primary { background: var(--ribbon); border-color: var(--ribbon); color: var(--ribbon-ink); }
 .btn.primary:hover { filter: brightness(1.08); }
+/* For an action that repeats down a list, where solid red would look like a label. */
+.btn.strong { border-color: var(--ink); }
+.btn.strong:hover { background: var(--ink); color: var(--ground); }
 .btn.quiet { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 0.55rem; }
 .btn.quiet:hover { color: var(--ink); background: var(--sunk); }
 .btn.danger { color: var(--ribbon); }

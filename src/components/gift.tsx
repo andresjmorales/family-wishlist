@@ -8,7 +8,7 @@ import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Picture, Swatches, Swa
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
-export const STATUS: Record<Status, string> = { thinking: "Thinking about it", committed: "Committed", purchased: "Purchased", given: "Given" };
+export const STATUS: Record<Status, string> = { thinking: "Maybe", committed: "Claimed", purchased: "Purchased", given: "Given" };
 
 export function StatusChip({ claim }: { claim: Claim }) {
   return <span className={`chip ${claim.status}`}>{STATUS[claim.status]}</span>;
@@ -80,7 +80,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
   const choosing = !forMe && !myClaim && !item.withdrawn && (!taken || another);
   // Someone may have taken or removed an option since it was ticked.
   const picked = pickedNow.filter((o) => (another ? liveOptions(item) : freeOptions(item)).some((x) => x.id === o));
-  const what = another ? "another" : item.isCard ? "one" : !liveOptions(item).length || picked.length === 1 ? "this" : picked.length ? "these" : "one of these";
+  const what = another ? " another" : item.isCard ? " one" : !liveOptions(item).length ? "" : !picked.length ? " one of these" : picked.length === 1 ? " this one" : " these";
   const simple = team.length < 2 && !liveOptions(item).length;
 
   function claim(status: Status, alongside = false) {
@@ -129,12 +129,12 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
           {choosing && item.isCard && <input className="amount" aria-label="How much" placeholder="How much? $" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />}
           {!myClaim && !taken && (
             <>
-              <button className="btn primary sm" disabled={busy} onClick={() => claim("committed")}>{solo ? "I'll" : "We'll"} get {what}</button>
-              <button className="btn sm" disabled={busy} onClick={() => claim("thinking")}>Thinking about it</button>
+              <button className="btn strong sm" disabled={busy} onClick={() => claim("committed")}>Claim{what}</button>
+              <button className="btn sm" disabled={busy} onClick={() => claim("thinking")}>Mark as maybe</button>
             </>
           )}
           {!myClaim && taken && !item.withdrawn && (another
-            ? <button className="btn primary sm" disabled={busy} onClick={() => claim("committed", true)}>{solo ? "I'll" : "We'll"} get {what}</button>
+            ? <button className="btn strong sm" disabled={busy} onClick={() => claim("committed", true)}>Claim{what}</button>
             : <button className="btn quiet sm" disabled={busy} onClick={() => (simple ? claim("committed", true) : setAnother(true))}>Get another one</button>)}
           <button className="btn quiet sm" onClick={() => openRoom({ kind: "sans", ids: item.recipients }, item)}>Discuss</button>
         </div>
@@ -188,8 +188,8 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
       {!amIn && !invite && (
         <div className="row">
           {(claim.inStore || claim.openToJoin) && <GiveAs team={team} solo={solo} onChange={setSolo} />}
-          {claim.inStore && <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: !solo })}>{solo ? "I'll take it" : "We'll take it"}</button>}
-          {claim.openToJoin && <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, withUnit: !solo })}>{solo ? "Count me in" : "Count us in"}</button>}
+          {claim.inStore && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: !solo })}>Take it</button>}
+          {claim.openToJoin && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, withUnit: !solo })}>Join in</button>}
           <button className="btn sm" onClick={() => openRoom({ kind: "dm", ids: [...new Set([s.me, ...inIds])] }, item)}>Message {label(s, inIds)}</button>
         </div>
       )}
@@ -204,7 +204,7 @@ export function InviteAnswer({ claim }: { claim: Claim }) {
   return (
     <div className="row">
       <span className="small">{(from && byId(s, from)?.name) ?? "They"} asked if you&apos;d go in on this.</span>
-      <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "answerInvite", claimId: claim.id, yes: true })}>I&apos;m in</button>
+      <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "answerInvite", claimId: claim.id, yes: true })}>Join in</button>
       <button className="btn sm" disabled={busy} onClick={() => act({ type: "answerInvite", claimId: claim.id, yes: false })}>Not this one</button>
     </div>
   );
