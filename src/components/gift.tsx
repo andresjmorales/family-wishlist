@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { byId, current, freeOptions, giftName, giversIn, isFirm, isTaken, label, liveOptions, money, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Picture, Swatches, Swatch } from "./bits";
+import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Menu, Picture, Swatches, Swatch } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
@@ -74,7 +74,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
   const myClaim = claims.find((c) => giversIn(c).includes(s.me));
   const taken = isTaken(item);
   const others = item.recipients.filter((r) => !viewing.includes(r));
-  const canRemove = forMe || us(s).includes(item.addedBy);
+  const canRemove = us(s).includes(item.addedBy);
   const changedSince = item.ownerEditedAt && myClaim && item.ownerEditedAt > myClaim.createdAt;
 
   const choosing = !forMe && !myClaim && !item.withdrawn && (!taken || another);
@@ -114,8 +114,13 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
         </div>
         <div className="row" style={{ flexWrap: "nowrap", gap: 0 }}>
           {item.canRestore && <button className="btn sm" style={{ whiteSpace: "nowrap" }} disabled={busy} onClick={() => act({ type: "restoreItem", itemId: item.id })}>Put it back</button>}
-          {!item.withdrawn && <button className="btn quiet sm" onClick={() => setEditing(true)}>Edit</button>}
-          {canRemove && !item.withdrawn && <button className="btn quiet sm" onClick={() => setRemoving(true)} disabled={busy}>Remove</button>}
+          {!item.withdrawn && forMe && <><button className="btn quiet sm" onClick={() => setEditing(true)}>Edit</button><button className="btn quiet sm" onClick={() => setRemoving(true)} disabled={busy}>Remove</button></>}
+          {!item.withdrawn && !forMe && (
+            <Menu name={`More for ${giftName(item)}`}>
+              <button className="navlink" onClick={() => setEditing(true)}>Edit item</button>
+              {canRemove && <button className="navlink" onClick={() => setRemoving(true)}>Remove item</button>}
+            </Menu>
+          )}
         </div>
       </div>
 
@@ -154,7 +159,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
 
 export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
   const { s, act, busy, openRoom } = useFamily();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"all" | "together" | null>(null);
   const [soloPick, setSolo] = useState(false);
   const inIds = giversIn(claim);
   const invited = claim.givers.filter((g) => g.state === "invited").map((g) => g.memberId);
@@ -163,6 +168,7 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
   // Joining as us only makes sense for whoever isn't in it already.
   const team = us(s).filter((m) => !item.recipients.includes(m) && !inIds.includes(m));
   const solo = soloPick || team.length < 2;
+  const canAsk = current(s).some((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
 
   return (
     <div className="claim">
@@ -178,7 +184,12 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
           {claim.inStore && <span className="chip hot">In the store</span>}
           {claim.openToJoin && <span className="chip hot">Room for more people</span>}
         </div>
-        {amIn && <button className="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Done" : "Change"}</button>}
+        {amIn && (
+          <div className="row">
+            <button className="btn sm" aria-expanded={!!open} onClick={() => setOpen(open ? null : "all")}>{open ? "Done" : "Edit claim"}</button>
+            {!open && claim.status !== "given" && canAsk && <button className="btn sm" onClick={() => setOpen("together")}>Go in together</button>}
+          </div>
+        )}
       </div>
       {claim.note && !open && <p className="small notes">{claim.note}</p>}
       {invited.length > 0 && !invite && <p className="small muted">Waiting on {label(s, invited)} to say if they&apos;re in.</p>}
@@ -193,7 +204,7 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
           <button className="btn sm" onClick={() => openRoom({ kind: "dm", ids: [...new Set([s.me, ...inIds])] }, item)}>Message {label(s, inIds)}</button>
         </div>
       )}
-      {amIn && open && <ClaimControls claim={claim} item={item} />}
+      {amIn && open && <ClaimControls claim={claim} item={item} together={open === "together"} />}
     </div>
   );
 }
@@ -210,8 +221,14 @@ export function InviteAnswer({ claim }: { claim: Claim }) {
   );
 }
 
-function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
+function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; together: boolean }) {
   const { s, act, busy, say } = useFamily();
+  const asking = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (!together) return;
+    asking.current?.focus({ preventScroll: true });
+    asking.current?.scrollIntoView({ block: "center" });
+  }, [together]);
   const [note, setNote] = useState(claim.note);
   const [amount, setAmount] = useState(claim.amount?.toString() ?? "");
   const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
@@ -255,7 +272,7 @@ function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
         </label>
       )}
       <HowGiven value={claim.delivery} name={`how-${claim.id}`} disabled={busy} onChange={(delivery) => edit({ delivery })} to={item.recipients} />
-      <fieldset>
+      <fieldset ref={asking} tabIndex={-1}>
         <legend>Go in together</legend>
         <div className="row">
           {could.map((m) => {

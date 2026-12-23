@@ -96,7 +96,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
   }
 
   return (
-    <Dialog title={item ? "Edit" : forMe ? "Add to the wishlist" : `Add something for ${them}`} onClose={onClose}>
+    <Dialog title={item ? "Edit item" : forMe ? "Add to the wishlist" : `Add something for ${them}`} onClose={onClose}>
       <form className="stack" style={{ gap: "1.1rem" }} onSubmit={save}
         onPaste={(e) => { const f = !isCard && !e.defaultPrevented && pictureIn(e.clipboardData); if (f && !e.clipboardData.getData("text/plain")) { e.preventDefault(); upload(f, setImage); } }}>
         {!forMe && !item && (

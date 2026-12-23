@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { byId, current, holdDelivery, label, shortDate } from "@/lib/people";
 import { splitLinks } from "@/lib/shop";
 import type { Claim, Delivery } from "@/lib/types";
@@ -64,6 +64,40 @@ export function Picture({ src, sm }: { src: string; sm?: boolean }) {
 
 export function Linked({ text }: { text: string }) {
   return <>{splitLinks(text).map((p, i) => (p.href ? <a key={i} href={p.href} target="_blank" rel="noreferrer noopener">{p.text}</a> : p.text))}</>;
+}
+
+/** What people rarely need, tucked behind three dots. */
+export function Menu({ name, children }: { name: string; children: React.ReactNode }) {
+  const id = useId();
+  const dots = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const placed = useRef(0);
+  function place() {
+    const at = dots.current!.getBoundingClientRect();
+    placed.current = at.top;
+    const low = at.bottom + 170 > innerHeight;
+    Object.assign(menu.current!.style, {
+      top: low ? "auto" : `${at.bottom + 4}px`, bottom: low ? `${innerHeight - at.top + 4}px` : "auto",
+      right: `${document.documentElement.clientWidth - at.right}px`,
+    });
+  }
+  // It's pinned to the window, so it can't follow the dots.
+  useEffect(() => {
+    const hide = () => {
+      if (!menu.current?.matches(":popover-open")) return;
+      if (Math.abs(dots.current!.getBoundingClientRect().top - placed.current) > 4) menu.current.hidePopover();
+    };
+    addEventListener("scroll", hide, { passive: true });
+    return () => removeEventListener("scroll", hide);
+  }, []);
+  return (
+    <>
+      <button ref={dots} type="button" className="btn quiet sm" popoverTarget={id} aria-label={name}>
+        <svg aria-hidden viewBox="0 0 16 16" width="18" height="18" fill="currentColor"><circle cx="2.5" cy="8" r="1.6" /><circle cx="8" cy="8" r="1.6" /><circle cx="13.5" cy="8" r="1.6" /></svg>
+      </button>
+      <div id={id} ref={menu} popover="auto" className="menu" onBeforeToggle={(e) => { if (e.newState === "open") place(); }} onClick={() => menu.current?.hidePopover()}>{children}</div>
+    </>
+  );
 }
 
 /** For couples and households: are we giving this, or is it only from me? */
