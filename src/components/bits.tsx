@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { byId, current } from "@/lib/people";
+import { useEffect, useRef, useState } from "react";
+import { byId, current, label } from "@/lib/people";
+import { splitLinks } from "@/lib/shop";
 import { useFamily } from "./family";
 
 export function Swatch({ wrap, lg }: { wrap: number; lg?: boolean }) {
@@ -17,7 +18,7 @@ export function Swatches({ ids }: { ids: string[] }) {
   );
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Dialog({ title, onClose, closeLabel = "Close", children }: { title: string; onClose: () => void; closeLabel?: string | null; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -29,11 +30,36 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       <div className="inside">
         <div className="head">
           <h2>{title}</h2>
-          <button type="button" className="btn quiet sm" onClick={onClose}>Close</button>
+          {closeLabel && <button type="button" className="btn quiet sm" onClick={onClose}>{closeLabel}</button>}
         </div>
         {children}
       </div>
     </dialog>
+  );
+}
+
+/** A picture from a shop. Shops take pictures down, so it bows out if it won't load. */
+export function Picture({ src, sm }: { src: string; sm?: boolean }) {
+  const [broken, setBroken] = useState("");
+  if (broken === src) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className={sm ? "picture sm" : "picture"} src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(src)}
+    ref={(el) => { if (el?.complete && el.src && !el.naturalWidth) setBroken(src); }} />;
+}
+
+export function Linked({ text }: { text: string }) {
+  return <>{splitLinks(text).map((p, i) => (p.href ? <a key={i} href={p.href} target="_blank" rel="noreferrer noopener">{p.text}</a> : p.text))}</>;
+}
+
+/** For couples and households: are we giving this, or is it only from me? */
+export function GiveAs({ team, solo, onChange }: { team: string[]; solo: boolean; onChange: (solo: boolean) => void }) {
+  const { s } = useFamily();
+  if (team.length < 2) return null;
+  return (
+    <div className="seg sm" role="group" aria-label="Giving as">
+      <button type="button" aria-pressed={!solo} onClick={() => onChange(false)}>{label(s, team)}</button>
+      <button type="button" aria-pressed={solo} onClick={() => onChange(true)}>Just me</button>
+    </div>
   );
 }
 

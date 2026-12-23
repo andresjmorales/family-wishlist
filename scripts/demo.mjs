@@ -53,6 +53,8 @@ await add("Theo", ["Theo"], "wish", [
   { title: "Flannel shirt", price: 45, notes: "Size M" },
   { title: "Cast iron pan", price: 30 },
   { title: "Headlamp", price: 25 },
+  { title: "Slippers", pick: "any", notes: "Happy with either or both", options: [{ title: "Wool", price: 40 }, { title: "Fleece", price: 30 }] },
+  { title: "The Corner Grocer", isCard: true },
 ]);
 await add("Juno", ["Juno"], "wish", [{ title: "Pottery class", price: 120, favorite: true }, { title: "Fountain pen", price: 35 }, { title: "Rain jacket", price: 90 }]);
 await add("Olive", ["Olive"], "wish", [{ title: "Bike bell", price: 20 }]);

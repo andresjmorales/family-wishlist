@@ -7,8 +7,10 @@ import { Action, act, type ActionInput } from "@/server/actions";
 import { db } from "@/server/db";
 import { createFamily, endSession, enterAs, lookupInvite, whoIs } from "@/server/identity";
 import { readMessages } from "@/server/messages";
+import { fillPictures } from "@/server/pictures";
 import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
+import { cost, giftName, isTaken } from "@/lib/people";
 
 // Olive & Max are a couple; Juno and Theo are siblings; Pat and Robin are the parents.
 type Name = "olive" | "max" | "juno" | "theo" | "pat" | "robin";
@@ -214,7 +216,7 @@ describe("getting in", () => {
     await doAs("pat", { type: "setPin", pin: "4821" });
     await expect(enterAs(code, { memberId: id("pat") })).rejects.toThrow(/set a PIN/);
     const { token } = await enterAs(code, { memberId: id("pat"), pin: "4821" });
-    expect(await whoIs(token)).toEqual(who.pat);
+    expect(await whoIs(token)).toMatchObject(who.pat);
   });
 
   it("locks after repeated wrong PINs, and the organizer can clear one", async () => {
@@ -316,5 +318,175 @@ describe("notifications", () => {
     const keys = { p256dh: "B".repeat(87), auth: "a".repeat(22) };
     for (const endpoint of ["https://evil.example/x", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com.evil.example/x", "https://fcm.googleapis.com:8443/x"]) expect(Subscription.safeParse({ endpoint, keys }).success, endpoint).toBe(false);
     for (const endpoint of ["https://web.push.apple.com/x", "https://updates.push.services.mozilla.com/x", "https://wns2-par02p.notify.windows.com/x"]) expect(Subscription.safeParse({ endpoint, keys }).success, endpoint).toBe(true);
+  });
+});
+
+describe("pictures and notes", () => {
+  const pic = "https://cdn.example/tent.jpg";
+  const add = (more: object) => doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Tent", url: "https://shop.example/tent", ...more }] });
+  const looks: string[] = [];
+  const look = async (url: string) => { looks.push(url); return { title: null, price: null, image: pic }; };
+  const fill = () => fillPictures(who.theo.familyId, look);
+  beforeEach(() => { looks.length = 0; });
+
+  it("looks each link up once, and shows everyone the picture", async () => {
+    await add({});
+    const before = (await see("theo")).rev;
+    await Promise.all([fill(), fill()]);
+    await fill();
+    expect(looks).toEqual(["https://shop.example/tent"]);
+    expect((await item("theo", "Tent"))!.image).toBe(pic);
+    expect((await see("juno")).rev).toBeGreaterThan(before);
+  });
+
+  it("respects a picture someone picked or removed, until the link changes", async () => {
+    await add({ image: null });
+    await fill();
+    expect(looks).toEqual([]);
+    const t = (await item("theo", "Tent"))!;
+    const edit = { type: "editItem", itemId: t.id, title: "Tent", price: null, notes: "", favorite: false } as const;
+    await doAs("theo", { ...edit, url: t.url!, image: "https://cdn.example/mine.jpg" });
+    await doAs("theo", { ...edit, url: t.url!, notes: "Green" });
+    await fill();
+    expect((await item("theo", "Tent"))!.image).toBe("https://cdn.example/mine.jpg");
+    await doAs("theo", { ...edit, url: "https://shop.example/other" });
+    expect((await item("theo", "Tent"))!.image).toBeNull();
+    await fill();
+    expect((await item("theo", "Tent"))!.image).toBe(pic);
+  });
+
+  it("only takes secure web addresses for pictures", async () => {
+    for (const image of ["http://cdn.example/a.jpg", "javascript:alert(1)", "https://x.example/a\"onerror="])
+      expect(() => Action.parse({ type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "A", image }] })).toThrow();
+  });
+
+  it("saves wishlist notes without touching anything else", async () => {
+    const me = () => see("juno").then((s) => s.members.find((m) => m.id === id("theo"))!);
+    const before = await me();
+    await doAs("theo", { type: "editNotes", memberId: id("theo"), about: "No more mugs" });
+    expect(await me()).toEqual({ ...before, about: "No more mugs" });
+  });
+});
+
+describe("giving on your own", () => {
+  const secret = (audience: "me" | "unit", withUnit = true) =>
+    doAs("olive", { type: "addItems", kind: "idea", audience, recipients: [id("theo")], items: [{ title: "Poster" }], claim: { status: "committed", withUnit } });
+
+  it("keeps a just-me idea from everyone, partner included", async () => {
+    await secret("me");
+    expect((await claimOf("olive", "Poster")).givers.map((g) => g.memberId)).toEqual([id("olive")]);
+    for (const n of ["max", "juno", "theo", "pat"] as const) expect(await item(n, "Poster"), n).toBeUndefined();
+    const itemId = (await item("olive", "Poster"))!.id;
+    await expect(doAs("max", { type: "claim", itemId, status: "thinking", withUnit: false })).rejects.toThrow(/not here/);
+  });
+
+  it("opens it up again to whoever they bring in or share it with", async () => {
+    await secret("me");
+    const c = await claimOf("olive", "Poster");
+    await doAs("olive", { type: "invite", claimId: c.id, memberId: id("juno") });
+    expect(await item("juno", "Poster")).toBeDefined();
+    expect(await item("max", "Poster")).toBeUndefined();
+    await doAs("olive", { type: "editItem", itemId: (await item("olive", "Poster"))!.id, title: "Poster", url: null, price: null, notes: "", favorite: false, audience: "unit" });
+    expect(await item("max", "Poster")).toBeDefined();
+    expect(await item("pat", "Poster")).toBeUndefined();
+  });
+
+  it("won't let a partner make someone else's idea private", async () => {
+    await secret("unit", false);
+    const edit = { type: "editItem", itemId: (await item("max", "Poster"))!.id, title: "Poster", url: null, price: null, notes: "", favorite: false } as const;
+    await expect(doAs("max", { ...edit, audience: "me" })).rejects.toThrow(/Only Olive/);
+  });
+
+  it("can think, join and take from the store without signing up a partner", async () => {
+    await wish("theo", ["theo"], "Tent");
+    const itemId = (await item("olive", "Tent"))!.id;
+    await doAs("juno", { type: "claim", itemId, status: "thinking", withUnit: false });
+    const c = await claimOf("juno", "Tent");
+    await doAs("juno", { type: "editClaim", claimId: c.id, openToJoin: true });
+    await doAs("olive", { type: "joinClaim", claimId: c.id, withUnit: false });
+    expect((await claimOf("max", "Tent")).givers.map((g) => g.memberId).sort()).toEqual([id("juno"), id("olive")].sort());
+    await doAs("juno", { type: "editClaim", claimId: c.id, inStore: true });
+    await doAs("max", { type: "takeFromStore", claimId: c.id, withUnit: false });
+    expect((await claimOf("max", "Tent")).givers.map((g) => g.memberId)).toEqual([id("max")]);
+  });
+});
+
+describe("options and gift cards", () => {
+  const slippers = (pick: "one" | "any") => doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Slippers", pick, options: [{ title: "Wool", price: 40 }, { title: "Fleece", price: 30, url: "https://shop.example/c" }] }] });
+  const opt = async (n: Name, title: string) => (await item(n, "Slippers"))!.options.find((o) => o.title === title)!.id;
+  const take = async (n: Name, titles: string[], more: { status?: "thinking" | "committed"; alongside?: boolean } = {}) =>
+    doAs(n, { type: "claim", itemId: (await item(n, "Slippers"))!.id, status: "committed", withUnit: false, optionIds: await Promise.all(titles.map((t) => opt(n, t))), ...more });
+  const edit = async (n: Name, options: { id?: string; title: string }[]) =>
+    doAs(n, { type: "editItem", itemId: (await item(n, "Slippers"))!.id, title: "Slippers", url: null, price: null, notes: "", favorite: false, options });
+
+  it("either-or: one buyer covers it, and nobody can tell the owner which", async () => {
+    await slippers("one");
+    const before = await item("theo", "Slippers");
+    await expect(take("juno", ["Wool", "Fleece"])).rejects.toThrow(/just one/);
+    await take("juno", ["Wool"]);
+    await expect(take("pat", ["Fleece"])).rejects.toThrow(/already has/);
+    await take("pat", ["Wool"], { status: "thinking" });
+    expect(await item("theo", "Slippers")).toEqual(before);
+  });
+
+  it("one or more: the other option stays up for grabs, but not the same one twice", async () => {
+    await slippers("any");
+    await take("juno", ["Wool"]);
+    expect(isTaken((await item("pat", "Slippers"))!)).toBe(false);
+    await expect(take("pat", ["Wool"])).rejects.toThrow(/Juno already has Wool/);
+    await take("pat", ["Fleece"]);
+    expect(isTaken((await item("olive", "Slippers"))!)).toBe(true);
+    await expect(take("olive", [])).rejects.toThrow(/already has/);
+    const junos = (await item("juno", "Slippers"))!.claims![0];
+    await expect(doAs("juno", { type: "editClaim", claimId: junos.id, optionIds: [await opt("juno", "Fleece")] })).rejects.toThrow(/Pat already has Fleece/);
+  });
+
+  it("keeps room for someone who hasn't decided which", async () => {
+    await slippers("any");
+    await take("juno", []);
+    await take("pat", ["Wool"]);
+    await expect(take("olive", ["Fleece"])).rejects.toThrow(/already has/);
+  });
+
+  it("removing an option someone picked tells them and not the owner", async () => {
+    await slippers("any");
+    await take("juno", ["Wool"]);
+    const [wool, fleece] = (await item("theo", "Slippers"))!.options;
+    await edit("theo", [{ id: fleece.id, title: "Fleece, size 10" }, { title: "Cork" }]);
+    expect((await item("theo", "Slippers"))!.options.map((o) => o.title)).toEqual(["Fleece, size 10", "Cork"]);
+    const seen = (await item("juno", "Slippers"))!;
+    expect(seen.options.find((o) => o.id === wool.id)).toMatchObject({ title: "Wool", withdrawn: true });
+    expect(giftName(seen, seen.claims![0])).toBe("Slippers: Wool");
+    // It can't be picked afresh, and one nobody wanted goes away completely.
+    await expect(doAs("pat", { type: "claim", itemId: seen.id, status: "committed", withUnit: false, optionIds: [wool.id] })).rejects.toThrow(/isn't on the list/);
+    await edit("theo", [{ id: fleece.id, title: "Fleece" }]);
+    expect((await item("juno", "Slippers"))!.options.map((o) => o.title).sort()).toEqual(["Fleece", "Wool"]);
+  });
+
+  it("only takes options from the same gift, and leaves them alone when not mentioned", async () => {
+    await slippers("one");
+    await wish("theo", ["theo"], "Rug");
+    const rug = (await item("juno", "Rug"))!;
+    await expect(doAs("juno", { type: "claim", itemId: rug.id, status: "committed", withUnit: false, optionIds: [await opt("juno", "Wool")] })).rejects.toThrow(/isn't on the list/);
+    await doAs("theo", { type: "editItem", itemId: (await item("theo", "Slippers"))!.id, title: "Slippers", url: null, price: null, notes: "new", favorite: false });
+    expect((await item("theo", "Slippers"))!).toMatchObject({ notes: "new", pick: "one", options: [{ title: "Wool" }, { title: "Fleece" }] });
+  });
+
+  it("looks up a picture for each option", async () => {
+    await slippers("one");
+    await fillPictures(who.theo.familyId, async () => ({ title: null, price: null, image: "https://cdn.example/c.jpg" }));
+    expect((await item("juno", "Slippers"))!.options.map((o) => o.image)).toEqual([null, "https://cdn.example/c.jpg"]);
+  });
+
+  it("lets several people give a gift card, each with their own amount", async () => {
+    await doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Bookshop", isCard: true }] });
+    const itemId = (await item("juno", "Bookshop"))!.id;
+    await doAs("juno", { type: "claim", itemId, status: "committed", withUnit: false, amount: 25 });
+    await doAs("pat", { type: "claim", itemId, status: "purchased", withUnit: true, amount: 40 });
+    const card = (await item("olive", "Bookshop"))!;
+    expect(isTaken(card)).toBe(false);
+    expect(giftName(card)).toBe("Bookshop gift card");
+    expect(card.claims!.map((c) => cost(card, c))).toEqual([25, 40]);
+    expect((await item("theo", "Bookshop"))!.claims).toBeNull();
   });
 });

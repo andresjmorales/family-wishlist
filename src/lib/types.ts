@@ -11,7 +11,7 @@ export interface Member {
   wrap: number;
   address: string;
   homeFrom: string | null; // YYYY-MM-DD
-  about: string;
+  about: string; // the notes at the top of their wishlist
   hasPin: boolean;
   isOrganizer: boolean;
   archived: boolean;
@@ -31,17 +31,32 @@ export interface Claim {
   boughtBy: string | null;
   settled: boolean;
   note: string;
+  optionIds: string[]; // empty until they've decided which
+  amount: number | null; // gift cards only
   createdAt: string;
   givers: { memberId: string; state: "in" | "invited"; invitedBy: string | null }[];
+}
+
+export interface Option {
+  id: string;
+  title: string;
+  url: string | null;
+  image: string | null;
+  price: number | null;
+  withdrawn: boolean; // never sent to recipients
 }
 
 export interface Item {
   id: string;
   kind: "wish" | "idea";
-  audience: "family" | "unit";
+  audience: "family" | "unit" | "me"; // me: only whoever added it
+  isCard: boolean; // a gift card; the title is the store
   title: string;
   url: string | null;
+  image: string | null;
   price: number | null;
+  options: Option[];
+  pick: "one" | "any"; // how many of the options they'd like
   notes: string;
   favorite: boolean;
   addedBy: string;

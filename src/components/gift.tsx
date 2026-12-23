@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { byId, current, giversIn, isAway, isFirm, isTaken, label, money, shortDate, us } from "@/lib/people";
+import { byId, current, freeOptions, giftName, giversIn, isAway, isFirm, isTaken, label, liveOptions, money, shortDate, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
-import { Swatches, Swatch } from "./bits";
+import { shopName } from "@/lib/shop";
+import { GiveAs, Linked, Picture, Swatches, Swatch } from "./bits";
 import { useFamily } from "./family";
-import { ItemForm } from "./item-form";
+import { ItemForm, parsePrice } from "./item-form";
 
 export const STATUS: Record<Status, string> = { thinking: "Thinking about it", committed: "Committed", purchased: "Purchased", given: "Given" };
 
@@ -13,42 +14,100 @@ export function StatusChip({ claim }: { claim: Claim }) {
   return <span className={`chip ${claim.status}`}>{STATUS[claim.status]}</span>;
 }
 
-export function ItemTitle({ item }: { item: Item }) {
-  return item.url ? <a href={item.url} target="_blank" rel="noreferrer noopener">{item.title}</a> : <>{item.title}</>;
+export function ItemTitle({ item, claim }: { item: Item; claim?: Claim }) {
+  const picked = item.options.filter((o) => claim?.optionIds.includes(o.id));
+  const url = (picked.length === 1 && picked[0].url) || item.url;
+  const name = giftName(item, claim);
+  return url ? <a href={url} target="_blank" rel="noreferrer noopener">{name}</a> : <>{name}</>;
+}
+
+/** "Either of these is fine." With onPick, whoever's giving can say which. */
+function Options({ item, picked, onPick, again }: { item: Item; picked: string[]; onPick?: (ids: string[]) => void; again: boolean }) {
+  const { s } = useFamily();
+  const list = liveOptions(item);
+  if (!list.length) return null;
+  const free = freeOptions(item);
+  const many = item.pick === "any";
+  return (
+    <fieldset className="options">
+      <legend>{list.length === 1 ? "Option" : many ? "Any of these, one or more" : list.length === 2 ? "Either of these, not both" : "Any one of these"}</legend>
+      {list.map((o) => {
+        const by = (item.claims ?? []).filter((c) => isFirm(c) && c.optionIds.includes(o.id)).flatMap(giversIn);
+        const open = again || free.includes(o);
+        const about = (
+          <>
+            {o.image && <Picture src={o.image} sm />}
+            <span className="grow">
+              {o.url ? <a href={o.url} target="_blank" rel="noreferrer noopener">{o.title}</a> : o.title}
+              <span className="row small muted">
+                {o.price !== null && <span>{money(o.price)}</span>}
+                {o.url && <span className="shop">{shopName(o.url)}</span>}
+                {by.length > 0 && <span className="chip">{label(s, by, { you: true })} {by.length === 1 && by[0] !== s.me ? "has" : "have"} this</span>}
+              </span>
+            </span>
+          </>
+        );
+        return onPick ? (
+          <label key={o.id} className="option">
+            <input type={many ? "checkbox" : "radio"} name={`option-${item.id}`} aria-label={o.title} disabled={!open} checked={open && picked.includes(o.id)}
+              onChange={(e) => onPick(!many ? [o.id] : e.target.checked ? [...picked, o.id] : picked.filter((x) => x !== o.id))} />
+            {about}
+          </label>
+        ) : <div key={o.id} className="option">{about}</div>;
+      })}
+    </fieldset>
+  );
 }
 
 export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
-  const { s, act, busy, openRoom } = useFamily();
+  const { s, act, busy, openRoom, say } = useFamily();
   const [editing, setEditing] = useState(false);
+  const [soloPick, setSolo] = useState(item.audience === "me");
   const forMe = item.claims === null;
   const claims = item.claims ?? [];
   const team = us(s).filter((m) => !item.recipients.includes(m));
+  const [another, setAnother] = useState(false);
+  const [pickedNow, setPicked] = useState<string[]>([]);
+  const [amount, setAmount] = useState("");
+  const solo = soloPick || team.length < 2;
   const myClaim = claims.find((c) => giversIn(c).includes(s.me));
   const taken = isTaken(item);
   const others = item.recipients.filter((r) => !viewing.includes(r));
   const canRemove = forMe || us(s).includes(item.addedBy);
   const changedSince = item.ownerEditedAt && myClaim && item.ownerEditedAt > myClaim.createdAt;
 
-  const claim = (status: Status, withUnit: boolean, alongside = false) => act({ type: "claim", itemId: item.id, status, withUnit, alongside });
+  const choosing = !forMe && !myClaim && !item.withdrawn && (!taken || another);
+  // Someone may have taken or removed an option since it was ticked.
+  const picked = pickedNow.filter((o) => (another ? liveOptions(item) : freeOptions(item)).some((x) => x.id === o));
+  const what = another ? "another" : item.isCard ? "one" : !liveOptions(item).length || picked.length === 1 ? "this" : picked.length ? "these" : "one of these";
+  const simple = team.length < 2 && !liveOptions(item).length;
+
+  function claim(status: Status, alongside = false) {
+    const howMuch = parsePrice(amount);
+    if (howMuch === undefined) return say("That amount doesn't look like a number.");
+    return act({ type: "claim", itemId: item.id, status, withUnit: !solo, alongside, optionIds: picked, amount: item.isCard ? howMuch : null });
+  }
   function remove() {
-    if (window.confirm(`Remove "${item.title}"?`)) act({ type: "removeItem", itemId: item.id });
+    if (window.confirm(`Remove "${giftName(item)}"?`)) act({ type: "removeItem", itemId: item.id });
   }
 
   return (
     <li className={`gift${item.kind === "idea" ? " secret" : ""}`}>
       <div className="spread" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
+        {item.image && <Picture src={item.image} />}
         <div className="grow stack" style={{ gap: "0.3rem" }}>
           <div className="title"><ItemTitle item={item} /></div>
           <div className="row small">
             {item.price !== null && <span>{money(item.price)}</span>}
+            {item.url && <span className="muted shop">{shopName(item.url)}</span>}
             {item.favorite && <span className="chip hot">Favorite</span>}
             {others.length > 0 && <span className="chip">Also for {label(s, others, { you: true }).replace(/^You/, "you")}</span>}
-            {item.audience === "unit" && <span className="chip">{team.length > 1 ? `Only ${label(s, team)} can see this` : "Only you can see this"}</span>}
+            {item.audience !== "family" && <span className="chip">{item.audience === "me" && item.addedBy !== s.me ? "Private" : item.audience === "unit" && team.length > 1 ? `Only ${label(s, team)} can see this` : "Only you can see this"}</span>}
             {item.withdrawn && <span className="chip hot">Taken off the wishlist</span>}
             {changedSince && <span className="chip hot">Edited since you claimed it</span>}
             {item.kind === "idea" && item.addedBy !== s.me && <span className="muted">{byId(s, item.addedBy)?.name}&apos;s idea</span>}
           </div>
-          {item.notes && <p className="notes small">{item.notes}</p>}
+          {item.notes && <p className="notes small"><Linked text={item.notes} /></p>}
         </div>
         <div className="row" style={{ flexWrap: "nowrap", gap: 0 }}>
           <button className="btn quiet sm" onClick={() => setEditing(true)}>Edit</button>
@@ -56,18 +115,23 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
         </div>
       </div>
 
+      <Options item={item} picked={picked} onPick={choosing ? setPicked : undefined} again={another} />
+
       {claims.map((c) => <ClaimBox key={c.id} claim={c} item={item} />)}
 
       {!forMe && (
         <div className="row">
+          {choosing && <GiveAs team={team} solo={solo} onChange={setSolo} />}
+          {choosing && item.isCard && <input className="amount" aria-label="How much" placeholder="How much? $" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />}
           {!myClaim && !taken && (
             <>
-              <button className="btn primary sm" disabled={busy} onClick={() => claim("committed", true)}>{team.length > 1 ? "We'll get this" : "I'll get this"}</button>
-              {team.length > 1 && <button className="btn sm" disabled={busy} onClick={() => claim("committed", false)}>Just me</button>}
-              <button className="btn sm" disabled={busy} onClick={() => claim("thinking", true)}>Thinking about it</button>
+              <button className="btn primary sm" disabled={busy} onClick={() => claim("committed")}>{solo ? "I'll" : "We'll"} get {what}</button>
+              <button className="btn sm" disabled={busy} onClick={() => claim("thinking")}>Thinking about it</button>
             </>
           )}
-          {!myClaim && taken && !item.withdrawn && <button className="btn quiet sm" disabled={busy} onClick={() => claim("committed", true, true)}>Get another one</button>}
+          {!myClaim && taken && !item.withdrawn && (another
+            ? <button className="btn primary sm" disabled={busy} onClick={() => claim("committed", true)}>{solo ? "I'll" : "We'll"} get {what}</button>
+            : <button className="btn quiet sm" disabled={busy} onClick={() => (simple ? claim("committed", true) : setAnother(true))}>Get another one</button>)}
           <button className="btn quiet sm" onClick={() => openRoom({ kind: "sans", ids: item.recipients }, item)}>Discuss</button>
         </div>
       )}
@@ -79,11 +143,14 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
 export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
   const { s, act, busy, openRoom } = useFamily();
   const [open, setOpen] = useState(false);
+  const [soloPick, setSolo] = useState(false);
   const inIds = giversIn(claim);
   const invited = claim.givers.filter((g) => g.state === "invited").map((g) => g.memberId);
   const amIn = inIds.includes(s.me);
   const invite = claim.givers.find((g) => g.memberId === s.me && g.state === "invited");
-  const team = us(s).filter((m) => !item.recipients.includes(m));
+  // Joining as us only makes sense for whoever isn't in it already.
+  const team = us(s).filter((m) => !item.recipients.includes(m) && !inIds.includes(m));
+  const solo = soloPick || team.length < 2;
 
   return (
     <div className="claim">
@@ -92,6 +159,9 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
           <Swatches ids={inIds} />
           <span className="who">{label(s, inIds, { you: true })}</span>
           <StatusChip claim={claim} />
+          {item.isCard && claim.amount !== null && <b>{money(claim.amount)}</b>}
+          {item.options.filter((o) => claim.optionIds.includes(o.id)).map((o) => <span key={o.id} className={`chip${o.withdrawn ? " hot" : " picked"}`}>{o.title}{o.withdrawn && ", since taken off the list"}</span>)}
+          {claim.optionIds.length === 0 && liveOptions(item).length > 1 && <span className="small muted">Not sure which one yet</span>}
           {claim.delivery === "printout" && <span className="chip">Card now, ship later</span>}
           {claim.inStore && <span className="chip hot">In the store</span>}
           {claim.openToJoin && <span className="chip hot">Room for more people</span>}
@@ -105,8 +175,9 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
 
       {!amIn && !invite && (
         <div className="row">
-          {claim.inStore && <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: true })}>{team.length > 1 ? "We'll take it" : "I'll take it"}</button>}
-          {claim.openToJoin && <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, withUnit: true })}>{team.length > 1 ? "Count us in" : "Count me in"}</button>}
+          {(claim.inStore || claim.openToJoin) && <GiveAs team={team} solo={solo} onChange={setSolo} />}
+          {claim.inStore && <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: !solo })}>{solo ? "I'll take it" : "We'll take it"}</button>}
+          {claim.openToJoin && <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, withUnit: !solo })}>{solo ? "Count me in" : "Count us in"}</button>}
           <button className="btn sm" onClick={() => openRoom({ kind: "dm", ids: [...new Set([s.me, ...inIds])] }, item)}>Message {label(s, inIds)}</button>
         </div>
       )}
@@ -128,17 +199,35 @@ export function InviteAnswer({ claim }: { claim: Claim }) {
 }
 
 function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
-  const { s, act, busy } = useFamily();
+  const { s, act, busy, say } = useFamily();
   const [note, setNote] = useState(claim.note);
-  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
+  const [amount, setAmount] = useState(claim.amount?.toString() ?? "");
+  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
   const inIds = giversIn(claim);
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
   const teamIn = us(s).filter((m) => inIds.includes(m));
   const away = item.recipients.map((r) => byId(s, r)!).filter((m) => m && isAway(m));
 
+  // Not the ones somebody else has settled on, unless it's ours already.
+  const free = freeOptions(item);
+  const choices = liveOptions(item).filter((o) => free.includes(o) || claim.optionIds.includes(o.id));
+  const toggle = (o: string) => edit({ optionIds: claim.optionIds.includes(o) ? claim.optionIds.filter((x) => x !== o) : item.pick === "any" ? [...claim.optionIds, o] : [o] });
+  function saveAmount() {
+    const n = parsePrice(amount);
+    if (n === undefined) return say("That amount doesn't look like a number.");
+    if (n !== claim.amount) edit({ amount: n });
+  }
+
   return (
     <div className="controls">
+      {choices.length > 0 && (
+        <fieldset>
+          <legend>{item.pick === "any" ? "Which ones?" : "Which one?"}</legend>
+          <div className="row">{choices.map((o) => <button key={o.id} type="button" className="pick bare" aria-pressed={claim.optionIds.includes(o.id)} disabled={busy} onClick={() => toggle(o.id)}>{o.title}</button>)}</div>
+        </fieldset>
+      )}
+      {item.isCard && <label className="field">How much is it for?<input value={amount} inputMode="decimal" placeholder="$" onChange={(e) => setAmount(e.target.value)} onBlur={saveAmount} /></label>}
       <fieldset>
         <legend>Where is it at?</legend>
         <div className="seg">
@@ -167,7 +256,7 @@ function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
             const asked = claim.givers.some((g) => g.memberId === m.id);
             return (
               <button key={m.id} type="button" className="pick" aria-pressed={asked} disabled={busy} onClick={() => act({ type: asked ? "uninvite" : "invite", claimId: claim.id, memberId: m.id })}>
-                <Swatch wrap={m.wrap} />{asked ? `Asked ${m.name}` : `Ask ${m.name}`}
+                <Swatch wrap={m.wrap} />{asked ? `Asked ${m.name}` : us(s).includes(m.id) ? `Add ${m.name}` : `Ask ${m.name}`}
               </button>
             );
           })}

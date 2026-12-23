@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useFamily } from "@/components/family";
-import { byId, giversIn, isAway, isFirm, label, shortDate } from "@/lib/people";
+import { byId, giftName, giversIn, isAway, isFirm, label, shortDate } from "@/lib/people";
 
 export default function Print() {
   const { s } = useFamily();
@@ -21,7 +21,7 @@ export default function Print() {
         <p className="muted">One card per gift that&apos;s being shipped later. Print, cut, and put them under the tree. Four fit on a page.</p>
         <label className="check"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} />Include gifts I&apos;m handing over in person</label>
         {cards.map(({ item, claim }) => (
-          <label key={claim.id} className="check"><input type="checkbox" checked={!skip.includes(claim.id)} onChange={(e) => setSkip(e.target.checked ? skip.filter((x) => x !== claim.id) : [...skip, claim.id])} />{item.title}, for {label(s, item.recipients)}</label>
+          <label key={claim.id} className="check"><input type="checkbox" checked={!skip.includes(claim.id)} onChange={(e) => setSkip(e.target.checked ? skip.filter((x) => x !== claim.id) : [...skip, claim.id])} />{giftName(item, claim)}, for {label(s, item.recipients)}</label>
         ))}
         {cards.length === 0 ? <div className="empty"><p>No cards yet. On a gift you&apos;re giving, tick &ldquo;Give a printed card now, ship the gift to them later&rdquo;.</p></div>
           : <div><button className="btn primary" disabled={!chosen.length} onClick={() => window.print()}>Print {chosen.length} {chosen.length === 1 ? "card" : "cards"}</button></div>}
@@ -35,7 +35,7 @@ export default function Print() {
               <div className="papers">{to.map((m) => <div key={m.id} className={`wrap wrap-${m.wrap}`} />)}</div>
               <div className="inside">
                 <p>For {label(s, item.recipients)}</p>
-                <p className="what">{item.title}</p>
+                <p className="what">{giftName(item, claim)}</p>
                 {claim.delivery === "printout" && <p>{away ? `On its way to you once you're home, after ${shortDate(away.homeFrom!)}.` : "On its way to your door."}</p>}
                 <p className="from">With love from {label(s, giversIn(claim))}</p>
               </div>

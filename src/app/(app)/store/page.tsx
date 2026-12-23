@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Swatches } from "@/components/bits";
+import { useState } from "react";
+import { GiveAs, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle } from "@/components/gift";
-import { byId, forPath, giversIn, label, money, us } from "@/lib/people";
+import { byId, cost, forPath, giftName, giversIn, label, money, us } from "@/lib/people";
 
 export default function Store() {
   const { s, act, busy } = useFamily();
@@ -43,15 +44,12 @@ export default function Store() {
                   <li key={claim.id} className="gift">
                     <div className="spread">
                       <div className="grow">
-                        <div className="title"><ItemTitle item={item} /></div>
-                        <p className="small muted">For <Link href={forPath(item.recipients)}>{label(s, item.recipients)}</Link>{item.price !== null && `, ${money(item.price)}`}</p>
+                        <div className="title"><ItemTitle item={item} claim={claim} /></div>
+                        <p className="small muted">For <Link href={forPath(item.recipients)}>{label(s, item.recipients)}</Link>{cost(item, claim) !== null && `, ${money(cost(item, claim)!)}`}</p>
                         {claim.note && <p className="small notes">{claim.note}</p>}
                       </div>
                       {mineHere ? <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, inStore: false })}>Take it back</button> : (
-                        <div className="row">
-                          <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: true })}>{takers.length > 1 ? "We'll take it" : "I'll take it"}</button>
-                          {takers.length > 1 && <button className="btn sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: false })}>Just me</button>}
-                        </div>
+                        <Take claimId={claim.id} team={takers} />
                       )}
                     </div>
                   </li>
@@ -68,7 +66,7 @@ export default function Store() {
           <div className="card">
             {canStock.map(({ item, claim }) => (
               <div key={claim.id} className="plan-row">
-                <div><b>{item.title}</b><p className="small muted">For {label(s, item.recipients)}</p></div>
+                <div><b>{giftName(item, claim)}</b><p className="small muted">For {label(s, item.recipients)}</p></div>
                 <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, inStore: true })}>Put it in the store</button>
               </div>
             ))}
@@ -83,8 +81,8 @@ export default function Store() {
             {debts.map(({ item, claim, owes }) => (
               <div key={claim.id} className="plan-row">
                 <div>
-                  <b>{item.title}</b>
-                  <p className="small muted">{byId(s, claim.boughtBy!)?.id === s.me ? "You" : byId(s, claim.boughtBy!)?.name} paid{item.price !== null && ` ${money(item.price)}`}. {label(s, owes, { you: true })} {owes.length === 1 && owes[0] !== s.me ? "owes" : "owe"} {claim.boughtBy === s.me ? "you" : "them"} {giversIn(claim).some((g) => unitOf(g) === unitOf(claim.boughtBy!)) ? "a share" : "for it"}.</p>
+                  <b>{giftName(item, claim)}</b>
+                  <p className="small muted">{byId(s, claim.boughtBy!)?.id === s.me ? "You" : byId(s, claim.boughtBy!)?.name} paid{cost(item, claim) !== null && ` ${money(cost(item, claim)!)}`}. {label(s, owes, { you: true })} {owes.length === 1 && owes[0] !== s.me ? "owes" : "owe"} {claim.boughtBy === s.me ? "you" : "them"} {giversIn(claim).some((g) => unitOf(g) === unitOf(claim.boughtBy!)) ? "a share" : "for it"}.</p>
                 </div>
                 <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, settled: true })}>Paid back</button>
               </div>
@@ -92,6 +90,18 @@ export default function Store() {
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+function Take({ claimId, team }: { claimId: string; team: string[] }) {
+  const { act, busy } = useFamily();
+  const [soloPick, setSolo] = useState(false);
+  const solo = soloPick || team.length < 2;
+  return (
+    <div className="row">
+      <GiveAs team={team} solo={solo} onChange={setSolo} />
+      <button className="btn primary sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, withUnit: !solo })}>{solo ? "I'll take it" : "We'll take it"}</button>
     </div>
   );
 }

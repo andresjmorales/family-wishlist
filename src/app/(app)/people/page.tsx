@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Dialog, PickPeople, Swatch, Swatches } from "@/components/bits";
-import { dropPush, ThisDevice } from "@/components/device";
-import { call, useFamily } from "@/components/family";
+import { switchPerson, ThisDevice } from "@/components/device";
+import { useFamily } from "@/components/family";
 import { byId, current, isAway, shortDate } from "@/lib/people";
 import type { Member, Unit } from "@/lib/types";
 
@@ -18,17 +18,11 @@ export default function People() {
   const [link, setLink] = useState("");
   useEffect(() => setLink(`${location.origin}/join/${s.family.inviteCode}`), [s.family.inviteCode]);
 
-  async function leave() {
-    await dropPush().catch(() => {});
-    await call("/api/leave", {}).catch(() => {});
-    location.href = "/";
-  }
-
   return (
     <div className="stack-lg">
       <div className="spread">
         <h1>Family</h1>
-        <button className="btn" onClick={leave}>Not {me.name}? Switch person</button>
+        <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
       </div>
 
       <section className="card stack">
@@ -122,7 +116,7 @@ function MemberForm({ m, onClose }: { m: Member; onClose: () => void }) {
         <label className="field">Name<input value={f.name} maxLength={40} required onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="field">Shipping address<small>The whole family can see this.</small><textarea value={f.address} maxLength={500} autoComplete={isMe ? "street-address" : "off"} onChange={(e) => setF({ ...f, address: e.target.value })} /></label>
         <label className="field">Home from<small>If {isMe ? "you're" : "they're"} travelling, when can packages start arriving?</small><input type="date" value={f.homeFrom} onChange={(e) => setF({ ...f, homeFrom: e.target.value })} /></label>
-        <label className="field">Good to know<small>Sizes, favorite colors, allergies</small><textarea value={f.about} maxLength={1000} onChange={(e) => setF({ ...f, about: e.target.value })} /></label>
+        <label className="field">Wishlist notes<small>Shown at the top of {isMe ? "your" : "their"} list: sizes, favorite colors, allergies.</small><textarea value={f.about} maxLength={2000} onChange={(e) => setF({ ...f, about: e.target.value })} /></label>
         <fieldset>
           <legend>Wrapping paper</legend>
           <div className="row">

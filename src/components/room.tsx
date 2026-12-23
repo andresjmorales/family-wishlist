@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { byId, current, label, sameSet } from "@/lib/people";
+import { byId, current, giftName, label, sameSet } from "@/lib/people";
 import type { Item, Message, State } from "@/lib/types";
 import { Swatch } from "./bits";
 import { call, useFamily, type RoomRef } from "./family";
@@ -36,7 +36,7 @@ export function RoomView({ room, item = null, onClose, closeLabel = "Close", clo
     let live = true;
     call<Message[]>(`/api/messages?kind=${room.kind}&ids=${ids}`)
       .then((m) => live && setMessages(m))
-      .catch((e) => live && say(e.message));
+      .catch((e) => live && e.code !== "switched" && say(e.message));
     return () => { live = false; };
   }, [room.kind, ids, lastAt, say]);
 
@@ -88,7 +88,7 @@ export function RoomView({ room, item = null, onClose, closeLabel = "Close", clo
                 </div>
               )}
               <div className="bubble">
-                {gift && <div className="about-gift">{gift.title}</div>}
+                {gift && <div className="about-gift">{giftName(gift)}</div>}
                 {m.body}
               </div>
             </div>
@@ -98,7 +98,7 @@ export function RoomView({ room, item = null, onClose, closeLabel = "Close", clo
       <form onSubmit={(e) => { e.preventDefault(); send(); }}>
         {about && (
           <div className="about-gift">
-            <span className="grow">About: {about.title}</span>
+            <span className="grow">About: {giftName(about)}</span>
             <button type="button" className="btn quiet sm" onClick={() => setAbout(null)}>Remove</button>
           </div>
         )}

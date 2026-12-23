@@ -12,12 +12,13 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 
 - **No accounts.** Your family opens a private link and taps their name. Anyone can add a PIN.
 - **Surprises stay surprises.** You never see who claimed things on your own list, or that anyone has. If you remove something that's already been bought, the buyer is told and you aren't.
-- **Make your list in the app, or paste one from a Google Doc.** Links come along, and prices are filled in when the shop shares them.
+- **Make your list in the app, or paste one from a Google Doc.** Links, notes and options come along, and prices and pictures are filled in when the shop shares them. Notes at the top cover the rest, like sizes.
+- **Options and gift cards.** List a few you'd be happy with and say whether you want one or more. Gift cards have their own form, and several people can give one.
 - **"Sans" chats.** Every person's page has a chat beside it that everyone *except* them can read. Leave out two people, or message someone directly.
 - **Go in together.** Ask specific people, or let anyone join.
-- **Couples and households** can claim gifts as one, keep private ideas, and be given shared gifts.
+- **Couples and households** can claim gifts as one, keep private ideas, and be given shared gifts. Either of them can still give on their own.
 - **The store.** Bought too much? Put it out, and someone else can take it over as their gift. It keeps track of who still owes whom.
-- **Surprises that aren't on a list**, visible to everyone else or only to you and your partner.
+- **Surprises that aren't on a list**, visible to everyone else, only to you and your partner, or only to you.
 - **Card now, ship later.** Mark a gift as committed, print a card for the day, and see the address and the date they're home again.
 - **On your phone.** Install it from the browser and turn on notifications. They never name a gift or quote a message, in case someone sees your screen. On iPhones and iPads, add it to the Home Screen first.
 
@@ -26,10 +27,10 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 You need a Postgres database and somewhere to run Next.js. Both have free plans that are plenty for a family.
 
 1. **Database.** Create a project at [neon.com](https://neon.com) and copy its connection string (the pooled one).
-2. **Site.** Import this repository at [vercel.com/new](https://vercel.com/new) and, before deploying, add two environment variables:
+2. **Site.** Import this repository at [vercel.com/new](https://vercel.com/new) and, before deploying, add two environment variables, for Production only:
    - `DATABASE_URL`: the connection string
    - `SETUP_CODE`: any password you like. It's needed to start a new family, so strangers can't use your copy.
-3. **Deploy.** Tables are created during the build.
+3. **Deploy.** Tables are created during the build. After that, every change to `main` goes live by itself. Other branches don't get a preview copy, so unfinished work can't touch your real data.
 4. Open the site, start your family, and send everyone the link from the **Family** page.
 
 **Using Supabase instead?** Use the "Transaction pooler" connection string as `DATABASE_URL`. Everything lives in its own `wishlist` schema, so it can share a project with another app and isn't exposed through Supabase's data API. Free Supabase projects pause after a quiet week, which is why Neon is suggested here.
@@ -39,7 +40,7 @@ You need a Postgres database and somewhere to run Next.js. Both have free plans 
 - The invite link is the key to the whole family, addresses included. Share it like a house key. The organizer can replace it at any time; people already in stay in.
 - Without a PIN, anyone with the link can open the app as you. That's fine for most families. Set one if yours has a peeker.
 - Whoever runs the site can read the database, chats included.
-- Notifications travel through Google's, Apple's, Mozilla's or Microsoft's push services, encrypted. When you add a link, the site visits that page to read its name and price.
+- Notifications travel through Google's, Apple's, Mozilla's or Microsoft's push services, encrypted. When you add a link, the site visits that page to read its name, price and picture. Pictures load straight from the shop, which isn't told what page you're on.
 - This repository holds only code. Names, lists and addresses exist only in your database, and `.env` files are ignored by git.
 
 ## Run it locally

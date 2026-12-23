@@ -29,6 +29,9 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
     select i.*, coalesce(array_agg(r.member_id::text) filter (where r.member_id is not null), '{}') as recipients
     from wishlist.items i left join wishlist.item_recipients r on r.item_id = i.id
     where i.family_id = ${fid} group by i.id order by i.favorite desc, i.sort`;
+  const optionRows = await tx`
+    select o.* from wishlist.item_options o join wishlist.items i on i.id = o.item_id
+    where i.family_id = ${fid} order by o.sort`;
   const claimRows = await tx`
     select c.* from wishlist.claims c join wishlist.items i on i.id = c.item_id
     where i.family_id = ${fid} order by c.created_at`;
@@ -77,6 +80,8 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       boughtBy: c.bought_by,
       settled: c.settled,
       note: c.note,
+      optionIds: c.option_ids,
+      amount: c.amount === null ? null : Number(c.amount),
       createdAt: c.created_at.toISOString(),
       givers: giverRows
         .filter((g) => g.claim_id === c.id)
@@ -101,20 +106,28 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       unitOf,
     );
     if (!visible || i.recipients.every((r: string) => gone.has(r))) continue;
+    const giving = canSeeClaims(viewer, i as unknown as { recipients: string[] });
     items.push({
       id: i.id,
       kind: i.kind,
       audience: i.audience,
+      isCard: i.is_card,
       title: i.title,
       url: i.url,
+      image: i.image,
       price: i.price === null ? null : Number(i.price),
+      // One that lingers after they took it off means someone is getting it.
+      options: optionRows.filter((o) => o.item_id === i.id && (giving || !o.withdrawn_at)).map((o) => ({
+        id: o.id, title: o.title, url: o.url, image: o.image, price: o.price === null ? null : Number(o.price), withdrawn: o.withdrawn_at !== null,
+      })),
+      pick: i.pick,
       notes: i.notes,
       favorite: i.favorite,
       addedBy: i.added_by,
       withdrawn: i.withdrawn_at !== null,
       ownerEditedAt: i.owner_edited_at?.toISOString() ?? null,
       recipients: i.recipients,
-      claims: canSeeClaims(viewer, i as unknown as { recipients: string[] }) ? claims : null,
+      claims: giving ? claims : null,
     });
   }
 

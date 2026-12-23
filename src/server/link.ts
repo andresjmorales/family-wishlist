@@ -1,4 +1,4 @@
-// Looks up a shop link's product name and price, so people don't have to type them.
+// Looks up a shop link's product name, price and picture, so people don't have to.
 // Best effort: big shops often turn away anything that isn't a person's browser.
 import dns from "node:dns";
 import http from "node:http";
@@ -76,14 +76,15 @@ function request(url: URL, allowed: Allowed): Promise<{ redirect: string } | { h
   });
 }
 
-export async function fetchPage(address: string, allowed: Allowed = isPublicAddress): Promise<string> {
+/** The page, and where it turned out to be after any redirects. */
+export async function fetchPage(address: string, allowed: Allowed = isPublicAddress): Promise<{ html: string; url: string }> {
   let url = new URL(address);
   for (let hop = 0; hop < 5; hop++) {
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("not a web link");
     // Raw IPs skip the lookup check above, and no shop uses one.
     if (allowed === isPublicAddress && (net.isIP(url.hostname.replace(/^\[|\]$/g, "")) || url.port)) throw new Error("not a shop link");
     const got = await request(url, allowed);
-    if ("html" in got) return got.html;
+    if ("html" in got) return { html: got.html, url: url.href };
     url = new URL(got.redirect, url);
   }
   throw new Error("too many redirects");
@@ -92,13 +93,15 @@ export async function fetchPage(address: string, allowed: Allowed = isPublicAddr
 export interface Product {
   title: string | null;
   price: number | null;
+  image: string | null;
 }
 
 export async function lookUp(address: string): Promise<Product> {
   try {
-    return readProduct(await fetchPage(address));
+    const { html, url } = await fetchPage(address);
+    return readProduct(html, url);
   } catch {
-    return { title: null, price: null };
+    return { title: null, price: null, image: null };
   }
 }
 
@@ -148,7 +151,21 @@ function findProduct(node: unknown, depth = 0): Json | null {
   return findProduct(o["@graph"], depth + 1) ?? findProduct(o.mainEntity, depth + 1);
 }
 
-export function readProduct(html: string): Product {
+/** Shops give pictures as a string, a list, or an ImageObject. Takes the first usable one. */
+function toImage(raw: unknown, base: string): string | null {
+  for (const one of Array.isArray(raw) ? raw : [raw]) {
+    const text = typeof one === "string" ? one : one && typeof one === "object" ? ((one as Json).contentUrl ?? (one as Json).url) : null;
+    if (typeof text !== "string" || !text.trim()) continue;
+    try {
+      const url = new URL(decode(text.trim()), base);
+      if (url.protocol === "http:") url.protocol = "https:"; // browsers won't show the other kind on a secure page
+      if (url.protocol === "https:" && url.href.length <= 2000) return url.href;
+    } catch { /* try the next one */ }
+  }
+  return null;
+}
+
+export function readProduct(html: string, base: string): Product {
   const meta = new Map<string, string>();
   for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
     const attr = (n: string) => tag.match(new RegExp(`\\s${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"))?.slice(1).find((x) => x !== undefined);
@@ -159,19 +176,27 @@ export function readProduct(html: string): Product {
 
   let title: string | null = null;
   let price: number | null = null;
+  let image: string | null = null;
   for (const [, raw] of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
     let data: unknown;
     try { data = JSON.parse(raw.trim()); } catch { continue; }
     const p = findProduct(data);
     if (!p) continue;
     title ??= tidy(p.name);
+    image ??= toImage(p.image, base) ?? list(p.hasVariant).map((v) => toImage(v.image, base)).find((x) => x) ?? null;
     price ??= offerPrice(p.offers) ?? list(p.hasVariant).map((v) => offerPrice(v.offers)).find((x) => x) ?? null;
   }
 
+  // Amazon keeps its price in the page's own data.
+  price ??= toPrice(html.match(/"priceAmount":\s*([\d.]+),\s*"currencySymbol":\s*"\$"/)?.[1], "USD");
   const currency = meta.get("product:price:currency") ?? meta.get("og:price:currency") ?? meta.get("pricecurrency");
   price ??= toPrice(meta.get("product:price:amount") ?? meta.get("og:price:amount") ?? meta.get("price"), currency);
+  for (const key of ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"]) image ??= toImage(meta.get(key), base);
+  // Amazon has none of the above, only its main photo.
+  const main = html.match(/<img\b[^>]*\bid="landingImage"[^>]*>/i)?.[0];
+  image ??= toImage(["data-old-hires", "src"].map((n) => main?.match(new RegExp(`\\s${n}="(https:[^"]+)"`, "i"))?.[1]), base);
   title ??= tidy(meta.get("og:title")) ?? tidy(meta.get("twitter:title")) ?? tidy(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]);
   // "Prove you're human" pages come back looking like success.
   if (title && !price && /^(just a moment|robot|access denied|attention required|are you (a )?(human|robot)|pardon our interruption|captcha|verify|amazon\.com$|blocked|sorry)/i.test(title)) title = null;
-  return { title, price };
+  return { title, price, image: title ? image : null };
 }

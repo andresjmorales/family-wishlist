@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ActionInput } from "@/server/actions";
 import type { Item, RoomKind, State } from "@/lib/types";
+import { Dialog } from "./bits";
 
 export interface RoomRef {
   kind: RoomKind;
@@ -33,10 +34,13 @@ export function useFamily(): Family {
   return v;
 }
 
+// Who this tab is showing, sent along so the server can tell when that's out of date.
+let viewer = "";
+
 export async function call<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    res = await fetch(path, body === undefined ? { cache: "no-store", headers: { "X-Viewer": viewer } } : { method: "POST", headers: { "Content-Type": "application/json", "X-Viewer": viewer }, body: JSON.stringify(body) });
   } catch {
     throw Object.assign(new Error("Can't reach the site. Check your connection and try again."), { offline: true });
   }
@@ -46,7 +50,9 @@ export async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export function FamilyProvider({ initial, children }: { initial: State; children: React.ReactNode }) {
+  if (typeof window !== "undefined") viewer = initial.me;
   const [s, setS] = useState(initial);
+  const [switched, setSwitched] = useState("");
   const [pending, setPending] = useState(0);
   const [toast, setToast] = useState("");
   const [dock, setDock] = useState<Family["dock"]>(null);
@@ -78,7 +84,8 @@ export function FamilyProvider({ initial, children }: { initial: State; children
       return true;
     } catch (e) {
       if ((e as { status?: number }).status === 401) window.location.href = "/";
-      if (!silent) setToast((e as Error).message);
+      if ((e as { code?: string }).code === "switched") setSwitched((e as Error).message);
+      else if (!silent) setToast((e as Error).message);
       return false;
     } finally {
       if (!silent) setPending((n) => n - 1);
@@ -98,6 +105,7 @@ export function FamilyProvider({ initial, children }: { initial: State; children
           if (!("unchanged" in next)) accept(next);
         } catch (e) {
           if ((e as { status?: number }).status === 401) window.location.href = "/";
+          if ((e as { code?: string }).code === "switched") setSwitched((e as Error).message);
         }
       }
       clearTimeout(timer);
@@ -152,6 +160,13 @@ export function FamilyProvider({ initial, children }: { initial: State; children
   return (
     <Ctx.Provider value={value}>
       {children}
+      {switched && (
+        <Dialog title={switched} onClose={() => location.reload()} closeLabel={null}>
+          <p>Someone switched in another tab, and all tabs share one sign-in. This one was still showing {s.members.find((m) => m.id === s.me)?.name}, so nothing more was saved from it.</p>
+          <p className="small muted">To be two people at once, open the family link in a private window or a different browser.</p>
+          <div><button className="btn primary" autoFocus onClick={() => location.reload()}>Continue</button></div>
+        </Dialog>
+      )}
       <div role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>
     </Ctx.Provider>
   );

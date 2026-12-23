@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle, STATUS, StatusChip } from "@/components/gift";
-import { byId, current, forPath, giversIn, isAway, isFirm, label, money, shortDate, us } from "@/lib/people";
+import { byId, cost, current, forPath, giftName, giversIn, isAway, isFirm, label, money, shortDate, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 
 type Row = { item: Item; claim: Claim };
@@ -30,7 +30,7 @@ export default function Plans() {
   // A shared gift for Mom & Dad counts for each of them.
   const covered = new Set(withGifts.flatMap((g) => g.ids));
   const none = all.filter((g) => g.ids.length === 1 && !covered.has(g.ids[0])).map((g) => g.ids[0]).filter((id) => whose !== "us" || !team.includes(id) || team.length === 1);
-  const total = rows.filter((r) => isFirm(r.claim)).reduce((n, r) => n + (r.item.price ?? 0), 0);
+  const total = rows.filter((r) => isFirm(r.claim)).reduce((n, r) => n + (cost(r.item, r.claim) ?? 0), 0);
   const ship = rows.filter((r) => r.claim.delivery === "printout" && r.claim.status !== "given" && isFirm(r.claim));
 
   return (
@@ -59,9 +59,9 @@ export default function Plans() {
             return (
               <div key={claim.id} className="plan-row">
                 <div>
-                  <b><ItemTitle item={item} /></b>
+                  <b><ItemTitle item={item} claim={claim} /></b>
                   <div className="row small muted">
-                    {item.price !== null && <span>{money(item.price)}</span>}
+                    {cost(item, claim) !== null && <span>{money(cost(item, claim)!)}</span>}
                     {!justUs && <span>from {label(s, inIds, { you: true }).replace(/^You/, "you")}</span>}
                     {claim.delivery === "printout" && <span className="chip">Card now, ship later</span>}
                     {claim.inStore && <span className="chip hot">In the store</span>}
@@ -70,7 +70,7 @@ export default function Plans() {
                   </div>
                 </div>
                 {amIn ? (
-                  <select aria-label={`Status of ${item.title}`} value={claim.status} disabled={busy} onChange={(e) => act({ type: "editClaim", claimId: claim.id, status: e.target.value as Status })}>
+                  <select aria-label={`Status of ${giftName(item)}`} value={claim.status} disabled={busy} onChange={(e) => act({ type: "editClaim", claimId: claim.id, status: e.target.value as Status })}>
                     {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 ) : <StatusChip claim={claim} />}
@@ -90,7 +90,7 @@ export default function Plans() {
           <ul className="gifts">
             {ship.map(({ item, claim }) => (
               <li key={claim.id} className="gift" style={{ gap: "0.4rem" }}>
-                <div className="spread"><span className="title"><ItemTitle item={item} /></span><StatusChip claim={claim} /></div>
+                <div className="spread"><span className="title"><ItemTitle item={item} claim={claim} /></span><StatusChip claim={claim} /></div>
                 {item.recipients.map((r) => byId(s, r)!).map((m) => (
                   <div key={m.id} className="small">
                     <b>{m.name}</b>{" "}
