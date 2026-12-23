@@ -38,8 +38,6 @@ export default function People() {
         {replacing && <Confirm title="Replace the family link?" yes="Replace it" onYes={() => act({ type: "newInvite" })} onClose={() => setReplacing(false)}><p>The old link will stop working. People already in stay in.</p></Confirm>}
       </section>
 
-      <ThisDevice />
-
       <section className="stack">
         <h2>Addresses and details</h2>
         <ul className="gifts">
@@ -82,6 +80,8 @@ export default function People() {
         ))}
         {(me.isOrganizer || !me.unitId) && <div><button className="btn" onClick={() => setUnit("new")}>Add a pair or household</button></div>}
       </section>
+
+      <ThisDevice />
 
       {me.isOrganizer && (
         <section className="stack">
