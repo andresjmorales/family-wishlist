@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   const [code, who] = await Promise.all([rememberedFamily(), me()]);
   return {
-    ...(who && { title: `${who.name} · Hushlist` }),
+    ...(who && { title: `Hushlist - ${who.family}` }),
     ...(code && { manifest: `/open/${encodeURIComponent(code)}/manifest.webmanifest` }),
   };
 }

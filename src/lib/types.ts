@@ -10,7 +10,7 @@ export interface Member {
   unitId: string | null;
   wrap: number;
   address: string;
-  homeFrom: string | null; // YYYY-MM-DD
+  homeFrom: string | null; // prefers deliveries from this day on, YYYY-MM-DD
   about: string; // the notes at the top of their wishlist
   hasPin: boolean;
   isOrganizer: boolean;

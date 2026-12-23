@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle, STATUS, StatusChip } from "@/components/gift";
-import { byId, cost, current, forPath, giftName, giversIn, isAway, isFirm, label, money, shortDate, us } from "@/lib/people";
+import { byId, cost, current, forPath, giftName, giversIn, holdDelivery, isFirm, label, money, shortDate, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 
 type Row = { item: Item; claim: Claim };
@@ -94,7 +94,7 @@ export default function Plans() {
                 {item.recipients.map((r) => byId(s, r)!).map((m) => (
                   <div key={m.id} className="small">
                     <b>{m.name}</b>{" "}
-                    {isAway(m) ? <span className="chip hot">Order it to arrive after {shortDate(m.homeFrom!)}</span> : m.homeFrom ? <span className="chip purchased">Home now</span> : <span className="muted">No date set for when they&apos;re home</span>}
+                    {holdDelivery(m) ? <span className="chip hot">Deliver on or after {shortDate(m.homeFrom!)}</span> : m.homeFrom ? <span className="chip purchased">Ready for deliveries</span> : <span className="muted">No preferred delivery date</span>}
                     <p className="notes">{m.address || <span className="muted">No address yet</span>}</p>
                   </div>
                 ))}

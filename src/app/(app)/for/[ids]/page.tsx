@@ -8,7 +8,7 @@ import { useFamily } from "@/components/family";
 import { Coverage, Gift } from "@/components/gift";
 import { ItemForm, PasteForm } from "@/components/item-form";
 import type { Member } from "@/lib/types";
-import { byId, forPath, current, giftName, isAway, isTaken, label, shortDate } from "@/lib/people";
+import { byId, forPath, current, giftName, holdDelivery, isTaken, label, shortDate } from "@/lib/people";
 
 export default function PersonPage() {
   const { s, pinRoom, say } = useFamily();
@@ -57,10 +57,10 @@ export default function PersonPage() {
       ) : (
         <div className="stack">
           <Coverage ids={ids} items={all} />
-          {people.some((m) => m.address || isAway(m)) && (
+          {people.some((m) => m.address || holdDelivery(m)) && (
             <div className="facts-strip">
               {people.map((m) => (
-                <PersonFacts key={m.id} heading={people.length > 1 ? m.name : ""} address={m.address} away={isAway(m) ? m.homeFrom : null}
+                <PersonFacts key={m.id} heading={people.length > 1 ? m.name : ""} address={m.address} later={holdDelivery(m) ? m.homeFrom : null}
                   onCopy={() => navigator.clipboard.writeText(m.address).then(() => say("Address copied"), () => say("Couldn't copy it. Select the address instead."))} />
               ))}
             </div>
@@ -148,13 +148,13 @@ function WishlistNotes({ m, alone }: { m: Member; alone: boolean }) {
   );
 }
 
-function PersonFacts({ heading, address, away, onCopy }: { heading: string; address: string; away: string | null; onCopy: () => void }) {
+function PersonFacts({ heading, address, later, onCopy }: { heading: string; address: string; later: string | null; onCopy: () => void }) {
   return (
     <>
-      {(address || away) && (
+      {(address || later) && (
         <div>
           <dl><dt>{heading ? `${heading}: ship to` : "Ship to"}</dt><dd>{address || "No address yet"}</dd></dl>
-          {away && <span className="chip hot">Away until {shortDate(away)}, don&apos;t ship before then</span>}
+          {later && <span className="chip hot">Deliver on or after {shortDate(later)}</span>}
           {address && <button className="btn quiet sm" onClick={onCopy}>Copy address</button>}
         </div>
       )}

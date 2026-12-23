@@ -25,12 +25,13 @@ export function newInviteCode(): string {
   return Array.from(randomBytes(16), (b) => alphabet[b % 32]).join("");
 }
 
-export async function whoIs(token: string | undefined): Promise<(Me & { name: string }) | null> {
+export async function whoIs(token: string | undefined): Promise<(Me & { name: string; family: string }) | null> {
   if (!token) return null;
   const [m] = await db()`
-    select m.id, m.family_id, m.name from wishlist.sessions s join wishlist.members m on m.id = s.member_id
+    select m.id, m.family_id, m.name, f.name as family from wishlist.sessions s
+    join wishlist.members m on m.id = s.member_id join wishlist.families f on f.id = m.family_id
     where s.token_hash = ${hashToken(token)} and m.archived_at is null`;
-  return m ? { id: m.id, familyId: m.family_id, name: m.name } : null;
+  return m ? { id: m.id, familyId: m.family_id, name: m.name, family: m.family } : null;
 }
 
 async function startSession(tx: Tx, memberId: string): Promise<string> {

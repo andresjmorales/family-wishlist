@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { byId, current, freeOptions, giftName, giversIn, isAway, isFirm, isTaken, label, liveOptions, money, shortDate, us } from "@/lib/people";
+import { byId, current, freeOptions, giftName, giversIn, holdDelivery, isFirm, isTaken, label, liveOptions, money, shortDate, us } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { Confirm, GiveAs, Linked, Picture, Swatches, Swatch } from "./bits";
+import { Confirm, GiveAs, HowGiven, Linked, Picture, Swatches, Swatch } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
@@ -219,7 +219,7 @@ function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
   const teamIn = us(s).filter((m) => inIds.includes(m));
-  const away = item.recipients.map((r) => byId(s, r)!).filter((m) => m && isAway(m));
+  const later = item.recipients.map((r) => byId(s, r)!).filter((m) => m && holdDelivery(m));
 
   // Not the ones somebody else has settled on, unless it's ours already.
   const free = freeOptions(item);
@@ -255,12 +255,9 @@ function ClaimControls({ claim, item }: { claim: Claim; item: Item }) {
           </select>
         </label>
       )}
-      <label className="check">
-        <input type="checkbox" checked={claim.delivery === "printout"} disabled={busy} onChange={(e) => edit({ delivery: e.target.checked ? "printout" : "wrap" })} />
-        <span>Give a printed card now, ship the gift to them later
-          {away.map((m) => <small key={m.id} style={{ display: "block" }}>{m.name} is home from {shortDate(m.homeFrom!)}</small>)}
-        </span>
-      </label>
+      <HowGiven value={claim.delivery} name={`how-${claim.id}`} disabled={busy} onChange={(delivery) => edit({ delivery })}>
+        {later.map((m) => <small key={m.id} style={{ display: "block" }}>{m.name} prefers delivery on or after {shortDate(m.homeFrom!)}.</small>)}
+      </HowGiven>
       <fieldset>
         <legend>Go in together</legend>
         <div className="row">

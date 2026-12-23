@@ -70,8 +70,8 @@ export function shortDate(ymd: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-/** Still away, going by the viewer's own calendar. */
-export function isAway(m: Member): boolean {
+/** Too early to deliver, going by the viewer's own calendar. */
+export function holdDelivery(m: Member): boolean {
   if (!m.homeFrom) return false;
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;

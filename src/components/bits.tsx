@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { byId, current, label } from "@/lib/people";
 import { splitLinks } from "@/lib/shop";
+import type { Delivery } from "@/lib/types";
 import { useFamily } from "./family";
 
 export function Swatch({ wrap, lg }: { wrap: number; lg?: boolean }) {
@@ -74,6 +75,19 @@ export function GiveAs({ team, solo, onChange }: { team: string[]; solo: boolean
       <button type="button" aria-pressed={!solo} onClick={() => onChange(false)}>{label(s, team)}</button>
       <button type="button" aria-pressed={solo} onClick={() => onChange(true)}>Just me</button>
     </div>
+  );
+}
+
+/** Gifts are handed over in person unless someone says otherwise. */
+export function HowGiven({ value, onChange, name, disabled, children }: { value: Delivery; onChange: (v: Delivery) => void; name: string; disabled?: boolean; children?: React.ReactNode }) {
+  return (
+    <fieldset>
+      <legend>How will they get it?</legend>
+      <label className="check"><input type="radio" name={name} checked={value === "wrap"} disabled={disabled} onChange={() => onChange("wrap")} />
+        <span>In person<small style={{ display: "block" }}>You&apos;ll have it with you when everyone opens gifts.</small></span></label>
+      <label className="check"><input type="radio" name={name} checked={value === "printout"} disabled={disabled} onChange={() => onChange("printout")} />
+        <span>Card now, ship later<small style={{ display: "block" }}>They open a printed card on the day, and the gift gets shipped to them.</small>{children}</span></label>
+    </fieldset>
   );
 }
 

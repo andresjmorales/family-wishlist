@@ -19,7 +19,7 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 - **Couples and households** can claim gifts as one, keep private ideas, and be given shared gifts. Either of them can still give on their own.
 - **The store.** Bought too much? Put it out, and someone else can take it over as their gift. It keeps track of who still owes whom.
 - **Surprises that aren't on a list**, visible to everyone else, only to you and your partner, or only to you.
-- **Card now, ship later.** Mark a gift as committed, print a card for the day, and see the address and the date they're home again.
+- **Card now, ship later.** Mark a gift as committed, print a card for the day, and see the address and when they'd like it delivered.
 - **On your phone.** Install it from the browser and turn on notifications. They never name a gift or quote a message, in case someone sees your screen. On iPhones and iPads, add it to the Home Screen first.
 
 ## Put it online

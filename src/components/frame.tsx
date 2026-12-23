@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { byId, current, forPath, label, sameSet } from "@/lib/people";
 import { Swatch, Swatches } from "./bits";
 import { switchPerson } from "./device";
 import type { Member } from "@/lib/types";
 import { useFamily } from "./family";
+import { MemberForm, PinForm } from "./person-forms";
 import { RoomView, roomTitle, unreadIn } from "./room";
 
 export function Frame({ children }: { children: React.ReactNode }) {
@@ -94,6 +95,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
 /** Always on screen, so nobody has to wonder whose name they're using. */
 function Badge({ me }: { me: Member }) {
   const menu = useRef<HTMLDivElement>(null);
+  const [form, setForm] = useState<"details" | "pin" | null>(null);
   const close = () => menu.current?.hidePopover();
   return (
     <>
@@ -101,9 +103,12 @@ function Badge({ me }: { me: Member }) {
       <div id="you" ref={menu} popover="auto" className="you">
         <p className="small muted">Every tab in this browser is signed in as {me.name}.</p>
         <Link href={forPath([me.id])} className="navlink" onClick={close}>Your wishlist</Link>
-        <Link href="/people" className="navlink" onClick={close}>Your details and PIN</Link>
+        <button className="navlink" onClick={() => { close(); setForm("details"); }}>Your details</button>
+        <button className="navlink" onClick={() => { close(); setForm("pin"); }}>Your PIN</button>
         <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
       </div>
+      {form === "details" && <MemberForm m={me} onClose={() => setForm(null)} />}
+      {form === "pin" && <PinForm onClose={() => setForm(null)} />}
     </>
   );
 }
