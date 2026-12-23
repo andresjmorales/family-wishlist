@@ -14,7 +14,7 @@ export function roomTitle(s: State, room: RoomRef): string {
 export const findRoom = (s: State, r: RoomRef) => s.rooms.find((x) => x.kind === r.kind && sameSet(x.memberIds, r.ids));
 export const unreadIn = (s: State, r: RoomRef) => findRoom(s, r)?.unread ?? 0;
 
-export function RoomView({ room, item = null, onClose, closeLabel = "Close", closeClass = "" }: { room: RoomRef; item?: Item | null; onClose?: () => void; closeLabel?: string; closeClass?: string }) {
+export function RoomView({ room, item = null, onClose, back, closeClass }: { room: RoomRef; item?: Item | null; onClose: () => void; back?: string; closeClass?: string }) {
   const { s, act, say } = useFamily();
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [about, setAbout] = useState<Item | null>(item);
@@ -65,10 +65,16 @@ export function RoomView({ room, item = null, onClose, closeLabel = "Close", clo
     <section className="room" aria-label={roomTitle(s, room)}>
       <header>
         <div className="grow">
+          {back && (
+            <button className="btn sm back" onClick={onClose}>
+              <svg aria-hidden viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 8H2.5M7 3 2 8l5 5" /></svg>
+              {back}
+            </button>
+          )}
           <h2>{roomTitle(s, room)}</h2>
           <p className="small muted">Read by {label(s, readers, { you: true }).replace(/^You/, "you")}</p>
         </div>
-        {onClose && <button className={`btn quiet sm ${closeClass}`} onClick={onClose}>{closeLabel}</button>}
+        {closeClass !== undefined && <button className={`btn quiet sm ${closeClass}`} onClick={onClose}>Close</button>}
       </header>
       <div className="log" ref={log}>
         {messages?.length === 0 && <p className="muted small">{room.kind === "sans" && room.ids.length ? `Nobody's said anything yet. ${label(s, room.ids)} can't see this conversation.` : "Nobody's said anything yet."}</p>}
