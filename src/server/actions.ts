@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { db, UserError, type Tx } from "./db";
 import { hashPin, insertMember, newInviteCode, WRAPS } from "./identity";
-import { loadState, loadUnits, RESTORE_DAYS, type Me } from "./state";
+import { loadEvents, loadState, loadUnits, RESTORE_DAYS, type Me } from "./state";
 import { checkUploads } from "./uploads";
 import { canEnterRoom, canRestore, canSeeItem, groupsOf, isRecipient, type Groups, type Viewer, type VisItem } from "./visibility";
 import type { Notice } from "./push";
-import { isFirm, isTaken, listNames } from "@/lib/people";
+import { covers, isFirm, isTaken, listNames } from "@/lib/people";
 import type { Option, State } from "@/lib/types";
 
 const id = z.uuid();
@@ -29,6 +29,7 @@ const amount = price;
 /** Everyone giving it. Just me, unless it says otherwise. */
 const from = ids.optional();
 const audience = z.enum(["family", "unit", "me"]);
+const eventId = id.nullable();
 const pin = z.string().regex(/^\d{4,8}$/, "A PIN is 4 to 8 digits.");
 
 export const Action = z.discriminatedUnion("type", [
@@ -39,20 +40,21 @@ export const Action = z.discriminatedUnion("type", [
     audience: audience.default("family"),
     unitId: id.nullable().default(null), // which group, when the audience is one
     items: z.array(z.object({ title, url: url.default(null), price: price.default(null), image, notes: text(1000).default(""), favorite: z.boolean().default(false), isCard: isCard.default(false), options: options.default([]), pick: pick.default("one") })).min(1).max(200),
-    claim: z.object({ status, delivery: delivery.default("wrap"), from }).nullable().default(null),
+    claim: z.object({ status, delivery: delivery.default("wrap"), from, eventId: eventId.default(null) }).nullable().default(null),
   }),
   z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), isCard: isCard.optional(), options: options.optional(), pick: pick.optional(), audience: audience.optional(), unitId: id.nullable().default(null), recipients: ids.optional() }),
   z.object({ type: z.literal("removeItem"), itemId: id }),
   z.object({ type: z.literal("restoreItem"), itemId: id }),
 
-  z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), from, alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
-  z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional() }),
+  z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), from, eventId: eventId.default(null), alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
+  z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional(), eventId: eventId.optional() }),
   z.object({ type: z.literal("invite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("uninvite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("answerInvite"), claimId: id, yes: z.boolean() }),
   z.object({ type: z.literal("joinClaim"), claimId: id, from }),
   z.object({ type: z.literal("leaveClaim"), claimId: id, memberIds: ids.optional() }),
-  z.object({ type: z.literal("takeFromStore"), claimId: id, from }),
+  z.object({ type: z.literal("takeFromStore"), claimId: id, from, eventId: eventId.optional() }),
+  z.object({ type: z.literal("notGiven"), claimId: id }),
 
   z.object({ type: z.literal("say"), kind: z.enum(["sans", "dm"]), memberIds: ids, body: text(4000).min(1), itemId: id.nullable().default(null) }),
   z.object({ type: z.literal("markRead"), kind: z.enum(["sans", "dm"]), memberIds: ids, lastId: z.number().int() }),
@@ -63,6 +65,10 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("removeMember"), memberId: id }),
   z.object({ type: z.literal("setPin"), pin: pin.nullable() }),
   z.object({ type: z.literal("clearPin"), memberId: id }),
+  z.object({ type: z.literal("saveEvent"), eventId, name: text(60).min(1, "A name is needed."), day: z.iso.date().nullable(), everyone: z.boolean(), memberIds: ids.default([]), adopt: z.boolean().default(false) }),
+  z.object({ type: z.literal("removeEvent"), eventId: id }),
+  z.object({ type: z.literal("closeEvent"), eventId: id, claimed: z.enum(["given", "back"]) }), // what to do with ones never marked as bought
+  z.object({ type: z.literal("reopenEvent"), eventId: id }),
   z.object({ type: z.literal("requirePins"), on: z.boolean() }),
   z.object({ type: z.literal("setOrganizer"), memberId: id, on: z.boolean() }),
   z.object({ type: z.literal("saveUnit"), unitId: id.nullable(), name: text(60).min(1, "A name is needed."), household: z.boolean(), memberIds: ids.refine((m) => m.length > 1, "A group needs at least two people.") }),
@@ -135,8 +141,10 @@ function checkPeople(ctx: Ctx, list: string[]) {
 
 async function findItem(ctx: Ctx, itemId: string): Promise<VisItem & { id: string; tooLate: boolean }> {
   const [i] = await ctx.tx`
-    select i.id, i.kind, i.audience, i.unit_id, i.added_by, i.removed_by,
+    select i.id, i.kind, i.audience, i.unit_id, i.added_by, i.removed_by, i.closed_event_id, i.relisted,
       case when i.withdrawn_at > now() - make_interval(days => ${RESTORE_DAYS}) then 'recently' when i.withdrawn_at is not null then 'long ago' end as withdrawn,
+      (select closed_at > now() - make_interval(days => ${RESTORE_DAYS}) from wishlist.events where id = i.closed_event_id) as closed_recently,
+      (select coalesce(array_agg(bought_by::text) filter (where bought_by is not null), '{}') from wishlist.claims where item_id = i.id) as payers,
       (select coalesce(array_agg(member_id::text), '{}') from wishlist.item_recipients where item_id = i.id) as recipients,
       (select coalesce(array_agg(g.member_id::text), '{}') from wishlist.claim_givers g
         join wishlist.claims c on c.id = g.claim_id where c.item_id = i.id) as participants
@@ -144,21 +152,24 @@ async function findItem(ctx: Ctx, itemId: string): Promise<VisItem & { id: strin
   if (!i) throw NOT_FOUND();
   return {
     id: i.id, kind: i.kind, audience: i.audience, unitId: i.unit_id, addedBy: i.added_by,
-    withdrawn: i.withdrawn !== null, removedBy: i.removed_by, tooLate: i.withdrawn === "long ago", recipients: i.recipients, participants: i.participants,
+    withdrawn: i.withdrawn !== null, removedBy: i.removed_by, closed: i.closed_event_id !== null, payers: i.payers,
+    tooLate: i.closed_event_id ? !i.closed_recently || i.relisted : i.withdrawn === "long ago", recipients: i.recipients, participants: i.participants,
   };
 }
 
-async function getItem(ctx: Ctx, itemId: string) {
+/** One given at a past event can be looked back on, but not changed, unless that's expected. */
+async function getItem(ctx: Ctx, itemId: string, closedToo = false) {
   const item = await findItem(ctx, itemId);
+  if (item.closed && !closedToo) throw NOT_FOUND();
   if (!canSeeItem(ctx.me, item, ctx.groups)) throw NOT_FOUND();
   return item;
 }
 
-async function getClaim(ctx: Ctx, claimId: string) {
+async function getClaim(ctx: Ctx, claimId: string, closedToo = false) {
   const [c] = await ctx.tx`select c.* from wishlist.claims c join wishlist.items i on i.id = c.item_id
     where c.id = ${claimId} and i.family_id = ${ctx.familyId}`;
   if (!c) throw NOT_FOUND();
-  const item = await getItem(ctx, c.item_id);
+  const item = await getItem(ctx, c.item_id, closedToo);
   // Same answer as "doesn't exist", so probing ids tells a recipient nothing.
   if (isRecipient(ctx.me, item)) throw NOT_FOUND();
   const givers = await ctx.tx`select member_id, state, invited_by from wishlist.claim_givers where claim_id = ${claimId}`;
@@ -192,13 +203,20 @@ function tellPutDown(ctx: Ctx, members: string[], recipients: string[]) {
   tell(ctx, members.filter((m) => !ctx.groups.together(m, ctx.me.id)), "You're down for a gift", `${ctx.me.name} put you down for a gift for ${names(ctx, recipients)}.`, pageFor(recipients));
 }
 
-async function makeClaim(ctx: Ctx, item: { id: string; recipients: string[] }, c: { status: string; delivery: string; from?: string[]; optionIds?: string[]; amount?: number | null }) {
+async function makeClaim(ctx: Ctx, item: { id: string; recipients: string[] }, c: { status: string; delivery: string; from?: string[]; optionIds?: string[]; amount?: number | null; eventId: string | null }) {
+  await checkEvent(ctx, c.eventId, item.recipients);
   const givers = giversFor(ctx, c.from, item.recipients);
   const boughtBy = c.status === "purchased" || c.status === "given" ? payer(ctx, givers) : null;
-  const [row] = await ctx.tx`insert into wishlist.claims (item_id, status, delivery, bought_by, option_ids, amount)
-    values (${item.id}, ${c.status}, ${c.delivery}, ${boughtBy}, ${c.optionIds ?? []}, ${c.amount ?? null}) returning id`;
+  const [row] = await ctx.tx`insert into wishlist.claims (item_id, status, delivery, bought_by, option_ids, amount, event_id)
+    values (${item.id}, ${c.status}, ${c.delivery}, ${boughtBy}, ${c.optionIds ?? []}, ${c.amount ?? null}, ${c.eventId}) returning id`;
   await putIn(ctx, row.id, givers);
   return givers;
+}
+async function checkEvent(ctx: Ctx, eventId: string | null, recipients: string[]) {
+  if (!eventId) return;
+  const e = (await loadEvents(ctx.tx, ctx.familyId)).find((x) => x.id === eventId);
+  if (!e || e.closed) throw new UserError("That event is over. Pick another one.", 409);
+  if (!covers(e, recipients)) throw new UserError(`${names(ctx, recipients)} ${recipients.length > 1 ? "aren't" : "isn't"} getting gifts at ${e.name}.`);
 }
 /** Me, unless I'm only writing it down for someone else. */
 const payer = (ctx: Ctx, givers: string[]) => (givers.includes(ctx.me.id) ? ctx.me.id : givers[0]);
@@ -340,7 +358,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       // list. The owner sees it vanish either way.
       if (item.kind === "wish") tell(ctx, item.participants, "Taken off a wishlist", `Something you're getting for ${names(ctx, item.recipients)} isn't on the list any more.`, pageFor(item.recipients));
       // Once it's too late to undo, there's no reason to hang on to it.
-      await tx`delete from wishlist.items i where family_id = ${familyId} and withdrawn_at < now() - make_interval(days => ${RESTORE_DAYS})
+      await tx`delete from wishlist.items i where family_id = ${familyId} and closed_event_id is null and withdrawn_at < now() - make_interval(days => ${RESTORE_DAYS})
         and (kind = 'idea' or not exists (select 1 from wishlist.claims where item_id = i.id))`;
       return;
     }
@@ -352,6 +370,8 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         throw NOT_FOUND();
       }
       if (item.tooLate) throw NOT_FOUND();
+      // Whoever gave it keeps their record of it, so this is a fresh one.
+      if (item.closed) return relist(ctx, item.id);
       await tx`update wishlist.items set withdrawn_at = null, removed_by = null where id = ${item.id}`;
       if (item.kind === "wish") tell(ctx, item.participants, "Back on a wishlist", `Something you're getting for ${names(ctx, item.recipients)} is on the list again.`, pageFor(item.recipients));
       return;
@@ -373,11 +393,14 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       return;
     }
     case "editClaim": {
-      const { claim, item, givers, stateOf, mustRun } = await getClaim(ctx, a.claimId);
+      const { claim, item, givers, stateOf, mustRun } = await getClaim(ctx, a.claimId, true);
       const mineToSettle = claim.bought_by !== null && ctx.groups.together(claim.bought_by, me.id);
       // Whoever paid can tick "paid back" even after the gift is someone else's.
       const onlySettling = Object.entries(a).every(([k, v]) => v === undefined || ["type", "claimId", "settled"].includes(k));
       if (!(onlySettling && mineToSettle)) mustRun();
+      // After the event, all that's left is sending it and paying for it.
+      if (item.closed && (Object.entries(a).some(([k, v]) => v !== undefined && !["type", "claimId", "settled", "status", "note"].includes(k)) || (a.status && a.status !== "given"))) throw new UserError("That event is over.");
+      if (a.eventId !== undefined) await checkEvent(ctx, a.eventId, item.recipients);
 
       const next = {
         status: a.status ?? claim.status,
@@ -411,7 +434,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (next.status === "given") next.store = false;
       await tx`update wishlist.claims set status = ${next.status}, delivery = ${next.delivery}, open_to_join = ${next.open},
         in_store = ${next.store}, bought_by = ${next.boughtBy}, settled = ${next.settled}, note = ${next.note},
-        option_ids = ${next.optionIds}, amount = ${next.amount} where id = ${claim.id}`;
+        option_ids = ${next.optionIds}, amount = ${next.amount}, event_id = ${a.eventId === undefined ? claim.event_id : a.eventId} where id = ${claim.id}`;
       if (next.store && !claim.in_store) {
         const shoppers = [...ctx.people.keys()].filter((p) => !item.recipients.includes(p) && stateOf(p) !== "in");
         // A private idea in the store is still only for those who can see it.
@@ -476,12 +499,26 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "takeFromStore": {
       const { claim, item, givers } = await getClaim(ctx, a.claimId);
       if (!claim.in_store) throw new UserError("Too late, that's no longer in the store.", 409);
+      if (a.eventId !== undefined) await checkEvent(ctx, a.eventId, item.recipients);
       const takers = giversFor(ctx, a.from && [me.id, ...a.from], item.recipients);
       await tx`delete from wishlist.claim_givers where claim_id = ${claim.id}`;
       await putIn(ctx, claim.id, takers);
-      await tx`update wishlist.claims set in_store = false, settled = false, open_to_join = false where id = ${claim.id}`;
+      await tx`update wishlist.claims set in_store = false, settled = false, open_to_join = false, event_id = ${a.eventId === undefined ? claim.event_id : a.eventId} where id = ${claim.id}`;
       tell(ctx, givers.map((g) => g.member_id), "Sold!", `${me.name} took your gift for ${names(ctx, item.recipients)} from the store.`, "/store");
       tellPutDown(ctx, takers.filter((m) => !givers.some((g) => g.member_id === m)), item.recipients);
+      return;
+    }
+
+    case "notGiven": {
+      const { claim, item, mustRun } = await getClaim(ctx, a.claimId, true);
+      mustRun();
+      if (!item.closed) throw NOT_FOUND();
+      await tx`delete from wishlist.claims where id = ${claim.id}`;
+      const [left] = await tx`select 1 from wishlist.claims where item_id = ${item.id} limit 1`;
+      if (left) return;
+      // Back on the list, unless its owner already put it there themselves.
+      await tx`delete from wishlist.items where id = ${item.id} and relisted`;
+      await tx`update wishlist.items set closed_event_id = null where id = ${item.id}`;
       return;
     }
 
@@ -535,6 +572,9 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       await tx`delete from wishlist.sessions where member_id = ${a.memberId}`;
       await tx`delete from wishlist.unit_members where member_id = ${a.memberId}`;
       await tidyUnits(ctx);
+      await tx`delete from wishlist.event_members where member_id = ${a.memberId}`;
+      await tx`delete from wishlist.events e where family_id = ${familyId} and not everyone and closed_at is null
+        and not exists (select 1 from wishlist.event_members where event_id = e.id)`;
       return;
     case "setPin":
       if (a.pin === null && ctx.mustHavePin) throw new UserError(me.isOrganizer ? "Organizers need a PIN." : "Everyone here needs a PIN.");
@@ -549,6 +589,45 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       // It may be the wrong person who set it.
       if (a.memberId !== me.id) await tx`delete from wishlist.sessions where member_id = ${a.memberId}`;
       return;
+    case "saveEvent": {
+      mustOrganize(me);
+      checkPeople(ctx, a.memberIds);
+      const list = a.everyone ? [] : a.memberIds;
+      if (!a.everyone && !list.length) throw new UserError("Pick who's getting gifts.");
+      let eventId = a.eventId;
+      if (eventId) {
+        const done = await tx`update wishlist.events set name = ${a.name}, day = ${a.day}, everyone = ${a.everyone} where id = ${eventId} and family_id = ${familyId} and closed_at is null`;
+        if (done.count === 0) throw NOT_FOUND();
+        await tx`delete from wishlist.event_members where event_id = ${eventId}`;
+      } else {
+        const [e] = await tx`insert into wishlist.events (family_id, name, day, everyone) values (${familyId}, ${a.name}, ${a.day}, ${a.everyone}) returning id`;
+        eventId = e.id as string;
+      }
+      for (const m of list) await tx`insert into wishlist.event_members (event_id, member_id) values (${eventId}, ${m})`;
+      // Includes ones the organizer can't see, so nothing here says whether there were any.
+      if (a.adopt) await tx`update wishlist.claims c set event_id = ${eventId} from wishlist.items i
+        where i.id = c.item_id and i.family_id = ${familyId} and i.closed_event_id is null and c.event_id is null
+          and (${a.everyone} or not exists (select 1 from wishlist.item_recipients r where r.item_id = i.id and r.member_id <> all(${list}::uuid[])))`;
+      return;
+    }
+    case "removeEvent": {
+      mustOrganize(me);
+      // Its claims stay, without an event.
+      const done = await tx`delete from wishlist.events where id = ${a.eventId} and family_id = ${familyId} and closed_at is null`;
+      if (done.count === 0) throw NOT_FOUND();
+      return;
+    }
+    case "closeEvent":
+      mustOrganize(me);
+      await closeEvent(ctx, a.eventId, a.claimed);
+      return;
+    case "reopenEvent": {
+      mustOrganize(me);
+      const done = await tx`update wishlist.events set closed_at = null where id = ${a.eventId} and family_id = ${familyId} and closed_at is not null`;
+      if (done.count === 0) throw NOT_FOUND();
+      await tx`update wishlist.items set closed_event_id = null where closed_event_id = ${a.eventId} and not relisted`;
+      return;
+    }
     case "requirePins":
       mustOrganize(me);
       await tx`update wishlist.families set pins_required = ${a.on} where id = ${familyId}`;
@@ -594,6 +673,57 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       await tx`update wishlist.families set invite_code = ${newInviteCode()} where id = ${familyId}`;
       return;
   }
+}
+
+/** The gifts have been opened. What was given leaves the lists; everything else is free for next time. */
+async function closeEvent({ tx, familyId }: Ctx, eventId: string, claimed: "given" | "back") {
+  const [e] = await tx`select closed_at, day > current_date + 1 as ahead from wishlist.events where id = ${eventId} and family_id = ${familyId}`;
+  if (!e || e.closed_at) throw NOT_FOUND();
+  // People would see what vanished from their lists. A day's grace, since this clock isn't in their time zone.
+  if (e.ahead) throw new UserError("It hasn't happened yet, and wrapping up would give the surprises away.");
+
+  // Still on the shelf, so nobody gave it.
+  await tx`update wishlist.claims set event_id = null where event_id = ${eventId} and in_store`;
+  // A card handed over is a gift given, even if it's still to be bought and sent.
+  await tx`delete from wishlist.claims where event_id = ${eventId} and (status = 'thinking' or (status = 'committed' and delivery <> 'printout' and ${claimed === "back"}))`;
+  await tx`delete from wishlist.claim_givers g using wishlist.claims c where c.id = g.claim_id and c.event_id = ${eventId} and g.state = 'invited'`;
+  await tx`update wishlist.claims set open_to_join = false where event_id = ${eventId}`;
+
+  const items = await tx`select i.id, i.pick, i.is_card,
+      exists (select 1 from wishlist.claims where item_id = i.id and status <> 'thinking' and event_id is distinct from ${eventId}) as wanted,
+      array(select o.id::text from wishlist.item_options o where o.item_id = i.id and o.withdrawn_at is null) as options,
+      array(select unnest(option_ids)::text from wishlist.claims where item_id = i.id and event_id = ${eventId}) as picked,
+      exists (select 1 from wishlist.claims where item_id = i.id and event_id = ${eventId} and option_ids = '{}') as unsure
+    from wishlist.items i where i.id in (select item_id from wishlist.claims where event_id = ${eventId})`;
+  for (const i of items) {
+    // "One or more of these", and only some were given: the rest are still wishes.
+    const more = i.pick === "any" && !i.unsure && i.options.some((o: string) => !i.picked.includes(o));
+    let given = i.id as string;
+    if (i.wanted || more) {
+      given = await copyItem(tx, i.id);
+      await tx`update wishlist.item_options o set item_id = ${given} where item_id = ${i.id} and id = any(${i.picked}::uuid[])
+        and not exists (select 1 from wishlist.claims c where c.item_id = ${i.id} and c.event_id is distinct from ${eventId} and o.id = any(c.option_ids))`;
+      await tx`update wishlist.claims set item_id = ${given} where item_id = ${i.id} and event_id = ${eventId}`;
+    }
+    await tx`delete from wishlist.claims where item_id = ${given} and event_id is distinct from ${eventId}`; // only maybes by now
+    await tx`update wishlist.items set closed_event_id = ${eventId} where id = ${given}`;
+  }
+  await tx`update wishlist.events set closed_at = now() where id = ${eventId}`;
+}
+
+/** The same gift for the same people, without its options or claims. */
+async function copyItem(tx: Tx, itemId: string): Promise<string> {
+  const [copy] = await tx`insert into wishlist.items (family_id, kind, audience, unit_id, title, url, price, image, looked_at, notes, favorite, added_by, is_card, pick)
+    select family_id, kind, audience, unit_id, title, url, price, image, looked_at, notes, favorite, added_by, is_card, pick from wishlist.items where id = ${itemId} returning id`;
+  await tx`insert into wishlist.item_recipients (item_id, member_id) select ${copy.id}, member_id from wishlist.item_recipients where item_id = ${itemId}`;
+  return copy.id;
+}
+
+async function relist({ tx }: Ctx, itemId: string) {
+  const copy = await copyItem(tx, itemId);
+  await tx`insert into wishlist.item_options (item_id, sort, title, url, price, image, looked_at)
+    select ${copy}, sort, title, url, price, image, looked_at from wishlist.item_options where item_id = ${itemId} and withdrawn_at is null`;
+  await tx`update wishlist.items set relisted = true where id = ${itemId}`;
 }
 
 function mustOrganize(me: Person) {

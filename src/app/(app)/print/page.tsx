@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useFamily } from "@/components/family";
-import { byId, giftName, giversIn, holdDelivery, isFirm, label, shortDate } from "@/lib/people";
+import { byId, giftName, giversIn, inEvent, holdDelivery, isFirm, label, shortDate } from "@/lib/people";
 
 export default function Print() {
-  const { s } = useFamily();
+  const { s, event } = useFamily();
   const [every, setEvery] = useState(false);
   const [skip, setSkip] = useState<string[]>([]);
   const cards = s.items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim })))
-    .filter(({ claim }) => giversIn(claim).includes(s.me) && isFirm(claim) && claim.status !== "given" && !claim.inStore && (every || claim.delivery === "printout"));
+    .filter(({ item, claim }) => inEvent(event, item, claim) && giversIn(claim).includes(s.me) && isFirm(claim) && claim.status !== "given" && !claim.inStore && (every || claim.delivery === "printout"));
   const chosen = cards.filter((c) => !skip.includes(c.claim.id));
 
   return (
@@ -18,7 +18,7 @@ export default function Print() {
       <div className="stack no-print">
         <Link href="/plans" className="small">Back to gift plans</Link>
         <h1>Cards to hand over</h1>
-        <p className="muted">One card per gift that&apos;s being shipped later. Print, cut, and put them under the tree. Four fit on a page.</p>
+        <p className="muted">One card per gift that&apos;s being shipped later. Print, cut, and hand them over on the day. Four fit on a page.</p>
         <label className="check"><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} />Include my other gifts too</label>
         {cards.map(({ item, claim }) => (
           <label key={claim.id} className="check"><input type="checkbox" checked={!skip.includes(claim.id)} onChange={(e) => setSkip(e.target.checked ? skip.filter((x) => x !== claim.id) : [...skip, claim.id])} />{giftName(item, claim)}, for {label(s, item.recipients)}</label>

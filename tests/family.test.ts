@@ -759,3 +759,137 @@ describe("pictures people add", () => {
     await expect(readUpload(who.theo, unused.split("/").pop()!)).rejects.toThrow(/isn't here/);
   });
 });
+
+describe("events", () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const add = async (name: string, more: object = {}) => {
+    const s = await doAs("olive", { type: "saveEvent", eventId: null, name, day: day(-1), everyone: true, ...more });
+    return s.events.find((e) => e.name === name)!.id;
+  };
+  const claim = async (n: Name, title: string, eventId: string | null, more: object = {}) =>
+    doAs(n, { type: "claim", itemId: (await item(n, title))!.id, status: "purchased", eventId, ...more });
+  const wrapUp = (eventId: string, claimed: "given" | "back" = "given") => doAs("olive", { type: "closeEvent", eventId, claimed });
+  const titles = async (n: Name) => (await see(n)).items.map((i) => i.title).sort();
+  const past = async (n: Name) => (await see(n)).history.map((i) => i.title).sort();
+
+  it("are the organizer's to run, and only take gifts for the people they're about", async () => {
+    await expect(doAs("theo", { type: "saveEvent", eventId: null, name: "Mine", day: null, everyone: true })).rejects.toThrow(/organizer/);
+    const birthday = await add("Birthday", { everyone: false, memberIds: [id("theo")] });
+    for (const type of ["removeEvent", "reopenEvent"] as const) await expect(doAs("theo", { type, eventId: birthday })).rejects.toThrow(/organizer/);
+    await expect(doAs("theo", { type: "closeEvent", eventId: birthday, claimed: "given" })).rejects.toThrow(/organizer/);
+    await wish("juno", ["juno"], "Pen");
+    await expect(claim("pat", "Pen", birthday)).rejects.toThrow(/Juno isn't getting gifts/);
+    await expect(claim("pat", "Pen", crypto.randomUUID())).rejects.toThrow(/over/);
+  });
+
+  it("can take in what's already claimed, whoever can see it", async () => {
+    await wish("olive", ["olive"], "Bell");
+    await wish("theo", ["theo"], "Tent");
+    await claim("pat", "Bell", null);
+    await claim("pat", "Tent", null);
+    const birthday = await add("Birthday", { everyone: false, memberIds: [id("theo")], adopt: true });
+    expect((await claimOf("juno", "Tent")).eventId).toBe(birthday);
+    expect((await claimOf("juno", "Bell")).eventId).toBeNull();
+    const all = await add("Christmas", { adopt: true });
+    expect((await claimOf("juno", "Bell")).eventId).toBe(all);
+    expect((await claimOf("juno", "Tent")).eventId).toBe(birthday);
+    expect((await item("olive", "Bell"))!.claims).toBeNull();
+  });
+
+  it("won't be wrapped up early", async () => {
+    await expect(wrapUp(await add("Later", { day: day(5) }))).rejects.toThrow(/hasn't happened/);
+  });
+
+  it("clears what was given, keeps the rest, and shows only the givers what they gave", async () => {
+    for (const t of ["Bought", "Claimed", "Maybe", "Free", "Shelf"]) await wish("theo", ["theo"], t);
+    await doAs("juno", { type: "addItems", kind: "idea", recipients: [id("theo")], items: [{ title: "Surprise" }] });
+    const xmas = await add("Christmas");
+    await claim("pat", "Bought", xmas);
+    await claim("juno", "Claimed", xmas, { status: "committed" });
+    await claim("juno", "Maybe", xmas, { status: "thinking" });
+    await claim("max", "Surprise", xmas);
+    await claim("max", "Shelf", xmas);
+    await doAs("max", { type: "editClaim", claimId: (await claimOf("max", "Shelf")).id, inStore: true });
+    await wrapUp(xmas);
+
+    expect(await titles("theo")).toEqual(["Free", "Maybe", "Shelf"]);
+    expect(await titles("robin")).toEqual(["Free", "Maybe", "Shelf"]);
+    expect((await item("robin", "Maybe"))!.claims).toEqual([]);
+    expect(await claimOf("robin", "Shelf")).toMatchObject({ inStore: true, eventId: null });
+    expect(await past("pat")).toEqual(["Bought"]);
+    expect(await past("juno")).toEqual(["Claimed"]);
+    expect(await past("max")).toEqual(["Surprise"]);
+    for (const n of ["theo", "robin", "olive"] as const) expect(await past(n), n).toEqual([]);
+    // Theo hears what came off, but not who from, and nothing about the surprise.
+    const { removed } = await see("theo");
+    expect(removed.map((r) => [r.title, r.closedEventId]).sort()).toEqual([["Bought", xmas], ["Claimed", xmas]]);
+    expect(JSON.stringify(removed)).not.toContain(id("pat"));
+    await expect(wrapUp(xmas)).rejects.toThrow(/not here/);
+    await expect(claim("juno", "Free", xmas)).rejects.toThrow(/over/);
+  });
+
+  it("can leave unbought gifts on the list, but not ones handed over as a card", async () => {
+    for (const t of ["Unbought", "Card"]) await wish("theo", ["theo"], t);
+    const xmas = await add("Christmas");
+    await claim("juno", "Unbought", xmas, { status: "committed" });
+    await claim("juno", "Card", xmas, { status: "committed", delivery: "printout" });
+    await wrapUp(xmas, "back");
+    expect(await titles("theo")).toEqual(["Unbought"]);
+    const card = (await see("juno")).history[0];
+    // Sending it is still to come. Nothing else about it can change.
+    await expect(doAs("juno", { type: "editClaim", claimId: card.claims![0].id, inStore: true })).rejects.toThrow(/over/);
+    await expect(doAs("juno", { type: "editItem", itemId: card.id, title: "X", url: null, price: null, notes: "", favorite: false })).rejects.toThrow(/not here/);
+    await expect(doAs("theo", { type: "editClaim", claimId: card.claims![0].id, status: "given" })).rejects.toThrow(/not here/);
+    await doAs("juno", { type: "editClaim", claimId: card.claims![0].id, status: "given" });
+    expect((await see("juno")).history[0].claims![0].status).toBe("given");
+  });
+
+  it("keeps a gift on the list while part of it is still wanted", async () => {
+    await doAs("theo", { type: "addItems", kind: "wish", recipients: [id("theo")], items: [{ title: "Slippers", pick: "any", options: [{ title: "Wool" }, { title: "Fleece" }] }, { title: "Bookshop", isCard: true }] });
+    const [xmas, birthday] = [await add("Christmas"), await add("Birthday", { everyone: false, memberIds: [id("theo")] })];
+    const wool = (await item("juno", "Slippers"))!.options[0].id;
+    await claim("juno", "Slippers", xmas, { optionIds: [wool] });
+    await claim("juno", "Bookshop", xmas, { amount: 20 });
+    await claim("pat", "Bookshop", birthday, { amount: 30 });
+    await wrapUp(xmas);
+    expect((await item("theo", "Slippers"))!.options.map((o) => o.title)).toEqual(["Fleece"]);
+    expect((await item("juno", "Bookshop"))!.claims).toMatchObject([{ amount: 30, eventId: birthday }]);
+    const given = (await see("juno")).history;
+    expect(given.map((i) => giftName(i, i.claims![0])).sort()).toEqual(["Bookshop gift card", "Slippers: Wool"]);
+  });
+
+  it("lets an owner ask again, and a giver own up, without doubling anything", async () => {
+    for (const t of ["Kettle", "Lamp"]) await wish("theo", ["theo"], t);
+    const xmas = await add("Christmas");
+    await claim("juno", "Kettle", xmas);
+    await claim("juno", "Lamp", xmas);
+    await wrapUp(xmas);
+    const kettle = (await see("theo")).removed.find((r) => r.title === "Kettle")!.id;
+    await expect(doAs("pat", { type: "restoreItem", itemId: kettle })).rejects.toThrow(/not here/);
+    await doAs("theo", { type: "restoreItem", itemId: kettle });
+    await expect(doAs("theo", { type: "restoreItem", itemId: kettle })).rejects.toThrow(/not here/);
+    expect((await item("juno", "Kettle"))!.claims).toEqual([]);
+    expect(await past("juno")).toEqual(["Kettle", "Lamp"]);
+    for (const i of (await see("juno")).history) await doAs("juno", { type: "notGiven", claimId: i.claims![0].id });
+    expect(await titles("theo")).toEqual(["Kettle", "Lamp"]);
+    expect(await see("juno")).toMatchObject({ history: [] });
+  });
+
+  it("still lets whoever paid be paid back, and can be opened again", async () => {
+    await wish("theo", ["theo"], "Tent");
+    const xmas = await add("Christmas");
+    await claim("pat", "Tent", xmas);
+    const claimId = (await claimOf("pat", "Tent")).id;
+    await doAs("pat", { type: "editClaim", claimId, inStore: true });
+    await doAs("juno", { type: "takeFromStore", claimId, eventId: xmas });
+    await wrapUp(xmas);
+    expect(await past("pat")).toEqual(["Tent"]);
+    await doAs("pat", { type: "editClaim", claimId, settled: true });
+    await doAs("olive", { type: "reopenEvent", eventId: xmas });
+    expect(await claimOf("max", "Tent")).toMatchObject({ eventId: xmas, settled: true });
+    expect(await titles("theo")).toEqual(["Tent"]);
+    // Taking the event away leaves the claim be.
+    await doAs("olive", { type: "removeEvent", eventId: xmas });
+    expect(await claimOf("max", "Tent")).toMatchObject({ eventId: null, status: "purchased" });
+  });
+});

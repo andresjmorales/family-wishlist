@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { byId, current, holdDelivery, label, shortDate, type From, type Way } from "@/lib/people";
+import { byId, covers, current, holdDelivery, label, openEvents, shortDate, type From, type Way } from "@/lib/people";
 import { splitLinks } from "@/lib/shop";
 import type { Claim, Delivery } from "@/lib/types";
 import { useFamily } from "./family";
@@ -118,6 +118,37 @@ export function GiveAs({ ways, value, onChange, others }: { ways: Way[]; value: 
       <button type="button" aria-pressed={value === ways[0].id} onClick={() => onChange(ways[0].id)}>{label(s, ways[0].ids)}</button>
       <button type="button" aria-pressed={value === "me"} onClick={() => onChange("me")}>Just me</button>
     </div>
+  );
+}
+
+/** The open events a gift for these people could be for. */
+export function useEventsFor(recipients: string[]) {
+  const { s } = useFamily();
+  return openEvents(s).filter((e) => covers(e, recipients));
+}
+
+/** Only worth asking when there's more than one it could be for. */
+export function ForEvent({ recipients, value, onChange }: { recipients: string[]; value: string | null; onChange: (eventId: string) => void }) {
+  const list = useEventsFor(recipients);
+  if (list.length < 2) return null;
+  return (
+    <label className="row small give-as">For
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value)}>{list.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
+    </label>
+  );
+}
+
+/** Which event everything on screen is about. Just its name when there's only one. */
+export function EventPicker() {
+  const { s, event, lookAt } = useFamily();
+  const open = openEvents(s);
+  if (!open.length) return null;
+  if (open.length === 1) return <p className="event small muted">{open[0].name}{open[0].day && `, ${shortDate(open[0].day)}`}</p>;
+  return (
+    <select className="event" aria-label="Event" value={event?.id ?? "all"} onChange={(e) => lookAt(e.target.value)}>
+      {open.map((e) => <option key={e.id} value={e.id}>{e.name}{e.day && `, ${shortDate(e.day)}`}</option>)}
+      <option value="all">All events</option>
+    </select>
   );
 }
 

@@ -1,4 +1,4 @@
-import type { Claim, Item, Member, Option, State, Unit } from "./types";
+import type { Claim, FamilyEvent, Item, Member, Option, State, Unit } from "./types";
 
 export const byId = (s: State, id: string): Member | undefined => s.members.find((m) => m.id === id);
 export const current = (s: State) => s.members.filter((m) => !m.archived);
@@ -91,13 +91,29 @@ export function shortDate(ymd: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-/** Too early to deliver, going by the viewer's own calendar. */
-export function holdDelivery(m: Member): boolean {
-  if (!m.homeFrom) return false;
+/** By the viewer's own calendar. */
+function today(): string {
   const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  return m.homeFrom > today;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
+/** Too early to deliver. */
+export const holdDelivery = (m: Member): boolean => !!m.homeFrom && m.homeFrom > today();
+
+/** Is this event about all of these people? */
+export const covers = (e: FamilyEvent, recipients: string[]) => e.everyone || recipients.every((r) => e.memberIds.includes(r));
+export const openEvents = (s: State) => s.events.filter((e) => !e.closed);
+export const isAhead = (e: FamilyEvent) => !!e.day && e.day > today();
+export const isOver = (e: FamilyEvent) => !!e.day && e.day < today();
+/** What's coming up next. One that's over and waiting to be wrapped up comes last. */
+export const nextEvent = (list: FamilyEvent[]): FamilyEvent | undefined => list.find((e) => e.day && !isOver(e)) ?? list.find((e) => !e.day) ?? list.at(-1);
+/** Which event a new gift is for: the one being looked at if it fits, or else the next that does. */
+export function eventFor(s: State, recipients: string[], looking: FamilyEvent | null): string | null {
+  if (looking && covers(looking, recipients)) return looking.id;
+  return nextEvent(openEvents(s).filter((e) => covers(e, recipients)))?.id ?? null;
+}
+/** Does this claim belong in what they're looking at? One that isn't for any event counts wherever it could. */
+export const inEvent = (looking: FamilyEvent | null, i: Pick<Item, "recipients">, c: Pick<Claim, "eventId">): boolean =>
+  !looking || c.eventId === looking.id || (c.eventId === null && covers(looking, i.recipients));
 
 export const forPath = (ids: string[]) => `/for/${[...ids].sort().join(".")}`;
 export const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));

@@ -127,6 +127,11 @@ select.auto { width: auto; }
 .app { --bar: calc(3.5rem + env(safe-area-inset-top)); display: grid; grid-template: var(--bar) auto / 15rem minmax(0, 1fr); min-height: 100dvh; }
 .bar { grid-column: 2 / -1; position: sticky; top: 0; z-index: 45; height: var(--bar); padding: env(safe-area-inset-top) 1rem 0; display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem; background: var(--ground); }
 .bar .family { display: none; font-family: var(--display); font-weight: 700; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .where { display: none; min-width: 0; line-height: 1.2; }
+.rail .family { display: block; }
+.rail p.event { padding: 0.25rem 0.6rem 0; }
+select.event { background: transparent; font-weight: 600; font-size: 0.875rem; min-height: 2.1rem; padding: 0.2rem 0.4rem; }
+.rail select.event { margin-top: 0.5rem; }
 .badge { max-width: 14rem; flex: none; }
 .you { position: fixed; inset: auto; top: calc(3.4rem + env(safe-area-inset-top)); right: 1rem; margin: 0; width: min(17rem, calc(100vw - 2rem)); padding: 0.9rem; border: 1px solid var(--line); border-radius: 0.9rem; background: var(--surface); color: var(--ink); box-shadow: 0 12px 40px rgb(10 12 35 / 0.25); }
 .you:popover-open { display: grid; gap: 0.35rem; }
@@ -285,7 +290,9 @@ label.btn:has(:focus-visible) { outline: 3px solid var(--plan); outline-offset: 
 @media (max-width: 52rem) {
   .app, .app.docked { display: block; }
   .rail { display: none; }
-  .bar .family { display: block; margin-right: auto; }
+  .bar .where { display: block; margin-right: auto; }
+  .bar .family { display: block; }
+  .bar select.event { border: 0; min-height: 1.5rem; padding: 0; width: auto; max-width: 100%; color: var(--muted); font-size: 0.85rem; }
   .main { padding: 0.4rem 1rem 9rem; }
   .picture { width: 4.2rem; height: 4.2rem; }
   .tabs { position: fixed; inset: auto 0 0 0; z-index: 35; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }

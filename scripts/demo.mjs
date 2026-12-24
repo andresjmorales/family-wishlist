@@ -29,7 +29,7 @@ const add = (by, to, kind, items, extra = {}) => as(by, { type: "addItems", kind
 const state = async (n) => (await call("/api/state", null, jar[n])).data;
 const find = async (n, title) => (await state(n)).items.find((i) => i.title === title);
 const claim = async (n, title, status, from = [n]) => {
-  await as(n, { type: "claim", itemId: (await find(n, title)).id, status, from: from.map((x) => id[x]) });
+  await as(n, { type: "claim", itemId: (await find(n, title)).id, status, from: from.map((x) => id[x]), eventId });
   return (await find(n, title)).claims.at(-1).id;
 };
 
@@ -38,6 +38,11 @@ await as("Olive", { type: "saveUnit", unitId: null, name: "Mom & Dad", household
 await as("Olive", { type: "saveUnit", unitId: null, name: "The siblings", household: false, memberIds: [id.Olive, id.Juno, id.Theo] });
 
 const couple = (await state("Olive")).units.find((u) => u.name === "Olive & Max").id;
+
+const days = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+const events = (await as("Olive", { type: "saveEvent", eventId: null, name: "Holidays", day: days(9), everyone: true })).events;
+await as("Olive", { type: "saveEvent", eventId: null, name: "Theo's birthday", day: days(40), everyone: false, memberIds: [id.Theo] });
+const eventId = events[0].id;
 
 const soon = new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 10);
 const details = [
@@ -75,8 +80,8 @@ const pen = await claim("Mom", "Fountain pen", "purchased");
 await as("Mom", { type: "editClaim", claimId: pen, inStore: true });
 await as("Olive", { type: "takeFromStore", claimId: pen, from: [id.Olive, id.Max] });
 await claim("Theo", "Garden shears", "thinking");
-await add("Olive", ["Mom", "Dad"], "idea", [{ title: "Weekend at a cabin", price: 300 }], { claim: { status: "committed", delivery: "printout", from: [id.Olive, id.Max] } });
-await add("Max", ["Theo"], "idea", [{ title: "Enamel mug", price: 12 }], { audience: "unit", unitId: couple, claim: { status: "purchased", from: [id.Olive, id.Max] } });
+await add("Olive", ["Mom", "Dad"], "idea", [{ title: "Weekend at a cabin", price: 300 }], { claim: { eventId, status: "committed", delivery: "printout", from: [id.Olive, id.Max] } });
+await add("Max", ["Theo"], "idea", [{ title: "Enamel mug", price: 12 }], { audience: "unit", unitId: couple, claim: { eventId, status: "purchased", from: [id.Olive, id.Max] } });
 await add("Juno", ["Theo"], "idea", [{ title: "Trail map of the state park", price: 15 }]);
 
 const sansTheo = { type: "say", kind: "sans", memberIds: [id.Theo] };

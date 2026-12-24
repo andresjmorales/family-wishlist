@@ -7,10 +7,10 @@ import { InviteAnswer } from "@/components/gift";
 import { useFamily } from "@/components/family";
 import { PasteForm } from "@/components/item-form";
 import { MemberForm, PinForm } from "@/components/person-forms";
-import { byId, current, forPath, giftName, giversIn, isFirm, isTaken, label, us } from "@/lib/people";
+import { byId, current, forPath, giftName, giversIn, inEvent, isOver, openEvents, shortDate, isFirm, isTaken, label, us } from "@/lib/people";
 
 export default function Home() {
-  const { s } = useFamily();
+  const { s, event } = useFamily();
   const [pasting, setPasting] = useState(false);
   const [form, setForm] = useState<"details" | "pin" | null>(null);
   const [tip, setTip] = useState(false);
@@ -22,12 +22,14 @@ export default function Home() {
   const invites = s.items.flatMap((i) => (i.claims ?? []).filter((c) => c.givers.some((g) => g.memberId === s.me && g.state === "invited")).map((c) => ({ i, c })));
   const withdrawn = s.items.filter((i) => i.withdrawn && i.claims?.some((c) => giversIn(c).includes(s.me)));
   const households = s.units.filter((u) => u.household && u.memberIds.length > 1).map((u) => u.memberIds);
+  const over = openEvents(s).find(isOver);
+  const others = current(s).filter((m) => m.id !== s.me && (!event || event.everyone || event.memberIds.includes(m.id)));
   const alone = current(s).length === 1;
 
   return (
     <div className="stack-lg">
       <div className="spread">
-        <h1>{s.family.name}</h1>
+        <div><h1>{s.family.name}</h1>{event && <p className="muted">{event.name}{event.day && `, ${shortDate(event.day)}`}</p>}</div>
         {myWishes > 0 && <Link className="btn" href={forPath([s.me])}><Swatch wrap={me.wrap} />Your wishlist</Link>}
       </div>
 
@@ -74,16 +76,23 @@ export default function Home() {
         </div>
       )}
 
+      {me.isOrganizer && over && (
+        <div className="nudge spread">
+          <p className="grow">{over.name} is over. Once everyone&apos;s opened their gifts, wrap it up so the lists are ready for next time.</p>
+          <Link className="btn" href="/settings#events">Wrap it up</Link>
+        </div>
+      )}
+
       <section className="stack">
         <h2>Who are you shopping for?</h2>
         <div className="presents">
-          {current(s).filter((m) => m.id !== s.me).map((m) => {
+          {others.map((m) => {
             const items = s.items.filter((i) => i.recipients.includes(m.id) && !i.withdrawn);
             const wishes = items.filter((i) => i.kind === "wish");
             const free = wishes.filter((i) => !isTaken(i)).length;
             const givers = team.filter((t) => t !== m.id);
             const from = givers.length > 1 ? label(s, givers) : "you";
-            const ours = items.filter((i) => i.claims?.some((c) => isFirm(c) && giversIn(c).some((g) => team.includes(g)))).length;
+            const ours = items.filter((i) => i.claims?.some((c) => isFirm(c) && inEvent(event, i, c) && giversIn(c).some((g) => team.includes(g)))).length;
             return (
               <Link key={m.id} href={forPath([m.id])} className="present">
                 <div className={`paper wrap wrap-${m.wrap}`}><span className="tag">{m.name}</span></div>
@@ -95,6 +104,7 @@ export default function Home() {
             );
           })}
         </div>
+        {!others.length && !alone && <div className="empty"><p>{event?.name} is all about you.</p></div>}
       </section>
       {households.length > 0 && (
         <section className="stack">

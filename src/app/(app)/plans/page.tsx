@@ -5,13 +5,13 @@ import { useState } from "react";
 import { DeliveryChip, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle, STATUS, StatusChip } from "@/components/gift";
-import { byId, cost, current, forPath, giftName, giversIn, holdDelivery, isFirm, householdOf, label, money, myGroups, shortDate } from "@/lib/people";
+import { byId, canRun, cost, current, forPath, giftName, giversIn, inEvent, holdDelivery, isFirm, householdOf, label, money, myGroups, shortDate } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 
 type Row = { item: Item; claim: Claim };
 
 export default function Plans() {
-  const { s, act, busy } = useFamily();
+  const { s, act, busy, event } = useFamily();
   const groups = myGroups(s).filter((u) => u.memberIds.length > 1);
   const [picked, setPicked] = useState<string | null>(null);
   // Someone may have split the group up since.
@@ -21,10 +21,11 @@ export default function Plans() {
   // A household's plans are anyone's in it. Siblings have plans of their own, so only count what's from all of them.
   const isOurs = (item: Item, by: string[]) => (!group || group.household ? by.some((g) => team.includes(g)) : team.every((m) => by.includes(m) || item.recipients.includes(m)));
   const rows: Row[] = s.items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim })))
+    .filter(({ item, claim }) => inEvent(event, item, claim))
     .filter(({ item, claim }) => whose === "all" || isOurs(item, giversIn(claim)));
 
   const lists = new Map<string, { ids: string[]; rows: Row[] }>();
-  for (const m of current(s)) if (m.id !== s.me) lists.set(m.id, { ids: [m.id], rows: [] });
+  for (const m of current(s)) if (m.id !== s.me && (!event || event.everyone || event.memberIds.includes(m.id))) lists.set(m.id, { ids: [m.id], rows: [] });
   for (const r of rows) {
     const ids = [...r.item.recipients].sort();
     const key = ids.join();
@@ -39,6 +40,8 @@ export default function Plans() {
   const total = rows.filter((r) => isFirm(r.claim)).reduce((n, r) => n + (cost(r.item, r.claim) ?? 0), 0);
   const toShip = rows.filter((r) => r.claim.status !== "given" && isFirm(r.claim));
   const ahead = toShip.filter((r) => r.claim.delivery === "ship");
+  // The event may be over by the time these go out.
+  const owed: Row[] = s.history.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim }))).filter((r) => r.claim.delivery !== "wrap" && r.claim.status !== "given" && giversIn(r.claim).includes(s.me));
   const after = toShip.filter((r) => r.claim.delivery === "printout");
 
   return (
@@ -112,17 +115,24 @@ export default function Plans() {
           <ToShip rows={after} />
         </section>
       )}
+      {owed.length > 0 && (
+        <section className="stack">
+          <div><h2>Still to send</h2><p className="muted small">From events that are over.</p></div>
+          <ToShip rows={owed} done />
+        </section>
+      )}
+      <Past />
     </div>
   );
 }
 
-function ToShip({ rows }: { rows: Row[] }) {
-  const { s } = useFamily();
+function ToShip({ rows, done }: { rows: Row[]; done?: boolean }) {
+  const { s, act, busy } = useFamily();
   return (
     <ul className="gifts">
       {rows.map(({ item, claim }) => (
         <li key={claim.id} className="gift" style={{ gap: "0.4rem" }}>
-          <div className="spread"><span className="title"><ItemTitle item={item} claim={claim} /></span><StatusChip claim={claim} /></div>
+          <div className="spread"><span className="title"><ItemTitle item={item} claim={claim} /></span>{done ? <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, status: "given" })}>It&apos;s sent</button> : <StatusChip claim={claim} />}</div>
           {item.recipients.map((r) => byId(s, r)!).map((m) => (
             <div key={m.id} className="small">
               <b>{m.name}</b>{" "}
@@ -133,5 +143,35 @@ function ToShip({ rows }: { rows: Row[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What I gave at events that are over. */
+function Past() {
+  const { s, act, busy } = useFamily();
+  const events = s.events.filter((e) => e.closed).map((e) => ({
+    e, rows: s.history.filter((i) => i.closedEventId === e.id).flatMap((item): Row[] => (item.claims ?? []).filter((c) => giversIn(c).includes(s.me) || canRun(s, c)).map((claim) => ({ item, claim }))),
+  })).filter((x) => x.rows.length > 0);
+  if (!events.length) return null;
+  return (
+    <section className="stack">
+      <div><h2>Past events</h2><p className="muted small">What you gave. Only the people giving a gift see it here.</p></div>
+      {events.map(({ e, rows }) => (
+        <details key={e.id} className="removed">
+          <summary>{e.name} ({rows.length})</summary>
+          <div className="card">
+            {rows.map(({ item, claim }) => (
+              <div key={claim.id} className="plan-row">
+                <div>
+                  <b><ItemTitle item={item} claim={claim} /></b>
+                  <p className="small muted">For {label(s, item.recipients)}, from {label(s, giversIn(claim), { you: true }).replace(/^You/, "you")}{cost(item, claim) !== null && `, ${money(cost(item, claim)!)}`}</p>
+                </div>
+                {canRun(s, claim) && <button className="btn quiet sm" disabled={busy} onClick={() => act({ type: "notGiven", claimId: claim.id })}>Not given after all</button>}
+              </div>
+            ))}
+          </div>
+        </details>
+      ))}
+    </section>
   );
 }

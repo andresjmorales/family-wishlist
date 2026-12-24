@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { label, myGroups, usualWay, waysToGive, type From } from "@/lib/people";
+import { eventFor, label, myGroups, usualWay, waysToGive, type From } from "@/lib/people";
 import { parseList, richTextToLines, settle, type ParsedEntry, type ParsedItem, type ParsedLine, type Under } from "@/lib/parse-list";
 import type { Delivery, Item, Option, Status } from "@/lib/types";
-import { Dialog, HowGiven, Linked, Picture, PickPeople, Tucked } from "./bits";
+import { Dialog, HowGiven, Linked, Picture, PickPeople, Tucked, useEventsFor } from "./bits";
 import { call, useFamily } from "./family";
 import { isUpload, pictureIn, shrink } from "@/lib/shrink";
 
@@ -25,7 +25,8 @@ interface Found { title: string | null; price: number | null; image: string | nu
 const lookUp = (url: string) => call<Found>("/api/link", { url }).catch((): Found => ({ title: null, price: null, image: null }));
 
 export function ItemForm({ recipients: initial, item, onClose }: { recipients: string[]; item?: Item; onClose: () => void }) {
-  const { s, act, busy, say } = useFamily();
+  const { s, act, busy, say, event } = useFamily();
+  const [eventPick, setEvent] = useState<string | null>(null);
   const forMe = initial.includes(s.me);
   const [recipients, setRecipients] = useState(initial);
   // They got here from someone's page, so it's only a question if they want it to be.
@@ -52,6 +53,8 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
   const [namedNow, setNamed] = useState<string[]>([]);
   const [delivery, setDelivery] = useState<Delivery>("wrap");
   const ways = waysToGive(s, recipients);
+  const events = useEventsFor(recipients);
+  const eventId = events.some((e) => e.id === eventPick) ? eventPick : eventFor(s, recipients, event);
   const adder = item?.addedBy ?? s.me;
   const sharable = ways.filter((w) => myGroups(s).some((u) => u.id === w.id && u.memberIds.includes(adder)));
   const now = item?.audience === "unit" ? s.units.find((u) => u.id === item.unitId) : undefined;
@@ -108,7 +111,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
       ? await act({ type: "editItem", itemId: item.id, ...fields, ...(forMe ? {} : { ...(moved ? shared : {}), recipients }) })
       : await act({
           type: "addItems", recipients, kind, ...shared, items: [fields],
-          claim: claiming && status ? { status, delivery, from: givers } : null,
+          claim: claiming && status ? { status, delivery, from: givers, eventId } : null,
         });
     if (ok) onClose();
   }
@@ -182,6 +185,11 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
                 <label className="check"><input type="radio" name="from" checked={from === "me"} onChange={() => setFrom("me")} />Just me</label>
                 {audience === "family" && <label className="check"><input type="radio" name="from" checked={from === "others"} onChange={() => setFrom("others")} />Someone else</label>}
                 {from === "others" && <PickPeople legend="Who's giving it?" value={named} onChange={setNamed} without={[s.me, ...recipients]} />}
+              </Tucked>
+            )}
+            {status && events.length > 1 && (
+              <Tucked question="What's it for?" answer={events.find((e) => e.id === eventId)!.name}>
+                {events.map((e) => <label key={e.id} className="check"><input type="radio" name="event" checked={e.id === eventId} onChange={() => setEvent(e.id)} />{e.name}</label>)}
               </Tucked>
             )}
             {status && <HowGiven value={delivery} onChange={setDelivery} name="how" to={recipients} />}

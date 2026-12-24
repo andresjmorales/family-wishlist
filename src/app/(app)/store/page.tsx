@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import type { Item } from "@/lib/types";
 import { useState } from "react";
 import { GiveAs, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle } from "@/components/gift";
-import { byId, cost, forPath, giftName, giversIn, householdOf, label, money, us, usualWay, waysToGive, type From } from "@/lib/people";
+import { byId, cost, eventFor, forPath, giftName, giversIn, householdOf, label, money, us, usualWay, waysToGive, type From } from "@/lib/people";
 
 export default function Store() {
   const { s, act, busy } = useFamily();
   const team = us(s);
-  const rows = s.items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim, by: giversIn(claim) })));
+  const flat = (items: Item[]) => items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim, by: giversIn(claim) })));
+  const rows = flat(s.items);
   const stalls = new Map<string, typeof rows>();
   for (const r of rows.filter((r) => r.claim.inStore)) {
     const key = [...r.by].sort().join();
@@ -20,7 +22,7 @@ export default function Store() {
 
   // Money is owed when whoever paid isn't giving the gift, or isn't giving it alone.
   const purse = (id: string) => householdOf(s, id)?.id ?? id;
-  const debts = rows
+  const debts = [...rows, ...flat(s.history)]
     .filter((r) => r.claim.boughtBy && !r.claim.inStore && !r.claim.settled)
     .map((r) => ({ ...r, owes: r.by.filter((g) => purse(g) !== purse(r.claim.boughtBy!)) }))
     .filter((r) => r.owes.length > 0 && (team.includes(r.claim.boughtBy!) || r.owes.some((g) => team.includes(g))));
@@ -94,14 +96,14 @@ export default function Store() {
 }
 
 function Take({ claimId, recipients }: { claimId: string; recipients: string[] }) {
-  const { s, act, busy } = useFamily();
+  const { s, act, busy, event } = useFamily();
   const [pick, setPick] = useState<From | null>(null);
   const ways = waysToGive(s, recipients);
   const way = ways.find((w) => w.id === (pick ?? usualWay(s, ways)));
   return (
     <div className="row">
       <GiveAs ways={ways} value={way?.id ?? "me"} onChange={setPick} />
-      <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, from: way?.ids ?? [s.me] })}>Take it</button>
+      <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, from: way?.ids ?? [s.me], eventId: eventFor(s, recipients, event) })}>Take it</button>
     </div>
   );
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { byId, canRun, canTakeOff, current, freeOptions, giftName, giversIn, isFirm, isTaken, label, liveOptions, money, us, usualWay, waysToGive, type From } from "@/lib/people";
+import { byId, canRun, canTakeOff, current, eventFor, freeOptions, giftName, giversIn, inEvent, isFirm, isTaken, label, liveOptions, money, openEvents, us, usualWay, waysToGive, type From } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Menu, PickPeople, Picture, Swatches, Swatch } from "./bits";
+import { Confirm, DeliveryChip, ForEvent, GiveAs, HowGiven, Linked, Menu, PickPeople, Picture, Swatches, Swatch, useEventsFor } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
@@ -60,7 +60,9 @@ function Options({ item, picked, onPick, again }: { item: Item; picked: string[]
 }
 
 export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
-  const { s, act, busy, openRoom, say } = useFamily();
+  const { s, act, busy, openRoom, say, event } = useFamily();
+  const [forEvent, setForEvent] = useState<string | null>(null);
+  const eventId = openEvents(s).some((e) => e.id === forEvent) ? forEvent : eventFor(s, item.recipients, event);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [fromPick, setFrom] = useState<From | null>(null);
@@ -96,7 +98,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
   async function claim(status: Status, extra = alongside) {
     const howMuch = parsePrice(amount);
     if (howMuch === undefined) return say("That amount doesn't look like a number.");
-    if (await act({ type: "claim", itemId: item.id, status, from, alongside: extra, optionIds: picked, amount: item.isCard ? howMuch : null })) startOver();
+    if (await act({ type: "claim", itemId: item.id, status, from, eventId, alongside: extra, optionIds: picked, amount: item.isCard ? howMuch : null })) startOver();
   }
   // Others would be left holding it, so for them it stays up, marked.
   const othersIn = claims.flatMap((c) => c.givers).some((g) => !us(s).includes(g.memberId));
@@ -143,6 +145,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
       {!forMe && (
         <div className="row">
           {choosing && !forOthers && <GiveAs ways={ways} value={way?.id ?? "me"} onChange={setFrom} others={item.audience === "family"} />}
+          {choosing && <ForEvent recipients={item.recipients} value={eventId} onChange={setForEvent} />}
           {choosing && item.isCard && <input className="amount" aria-label="How much" placeholder="How much? $" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />}
           {choosing && forOthers && (
             <>
@@ -176,7 +179,9 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
 }
 
 export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
-  const { s, act, busy, openRoom } = useFamily();
+  const { s, act, busy, openRoom, event } = useFamily();
+  // Only worth saying when it isn't the obvious one.
+  const what = openEvents(s).length > 1 || !claim.eventId ? s.events.find((e) => e.id === claim.eventId) : undefined;
   const [open, setOpen] = useState<"all" | "together" | null>(null);
   const [fromPick, setFrom] = useState<From | null>(null);
   const inIds = giversIn(claim);
@@ -201,6 +206,7 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
           {item.options.filter((o) => claim.optionIds.includes(o.id)).map((o) => <span key={o.id} className={`chip${o.withdrawn ? " hot" : " picked"}`}>{o.title}{o.withdrawn && ", since taken off the list"}</span>)}
           {claim.optionIds.length === 0 && liveOptions(item).length > 1 && <span className="small muted">Not sure which one yet</span>}
           <DeliveryChip claim={claim} />
+          {what && <span className="chip">{what.name}</span>}
           {claim.inStore && <span className="chip hot">In the store</span>}
           {claim.openToJoin && <span className="chip hot">Room for more people</span>}
         </div>
@@ -219,7 +225,7 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
       {!amIn && !invite && (
         <div className="row">
           {(claim.inStore || claim.openToJoin) && <GiveAs ways={ways} value={way?.id ?? "me"} onChange={setFrom} />}
-          {claim.inStore && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, from })}>Take it</button>}
+          {claim.inStore && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, from, eventId: eventFor(s, item.recipients, event) })}>Take it</button>}
           {claim.openToJoin && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, from })}>Join in</button>}
           <button className="btn sm" onClick={() => openRoom({ kind: "dm", ids: [...new Set([s.me, ...inIds])] }, item)}>Message {label(s, inIds)}</button>
         </div>
@@ -243,6 +249,7 @@ export function InviteAnswer({ claim }: { claim: Claim }) {
 
 function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; together: boolean }) {
   const { s, act, busy, say } = useFamily();
+  const events = useEventsFor(item.recipients);
   const asking = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
     if (!together) return;
@@ -251,7 +258,7 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
   }, [together]);
   const [note, setNote] = useState(claim.note);
   const [amount, setAmount] = useState(claim.amount?.toString() ?? "");
-  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
+  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount" | "eventId">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
   const inIds = giversIn(claim);
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
@@ -286,6 +293,15 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
           ))}
         </div>
       </fieldset>
+      {(events.length > 1 || (events.length === 1 && claim.eventId !== events[0].id)) && (
+        <label className="field">What&apos;s it for?
+          <select value={claim.eventId ?? ""} disabled={busy} onChange={(e) => edit({ eventId: e.target.value || null })}>
+            {claim.eventId && !events.some((e) => e.id === claim.eventId) && <option value={claim.eventId}>{s.events.find((e) => e.id === claim.eventId)?.name}</option>}
+            {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            <option value="">Nothing in particular</option>
+          </select>
+        </label>
+      )}
       {bought && inIds.length + (claim.boughtBy && !inIds.includes(claim.boughtBy) ? 1 : 0) > 1 && (
         <label className="field">Who paid?
           <select value={claim.boughtBy ?? ""} disabled={busy} onChange={(e) => edit({ boughtBy: e.target.value })}>
@@ -330,9 +346,9 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
 
 /** Who has something for these people, and who doesn't yet. */
 export function Coverage({ ids, items }: { ids: string[]; items: Item[] }) {
-  const { s } = useFamily();
+  const { s, event } = useFamily();
   const counts = new Map<string, { givers: string[]; n: number }>();
-  for (const c of items.flatMap((i) => i.claims ?? []).filter(isFirm)) {
+  for (const c of items.flatMap((i) => (i.claims ?? []).filter((c) => isFirm(c) && inEvent(event, i, c)))) {
     const g = giversIn(c).sort();
     const row = counts.get(g.join()) ?? { givers: g, n: 0 };
     row.n++;
@@ -340,7 +356,7 @@ export function Coverage({ ids, items }: { ids: string[]; items: Item[] }) {
   }
   const covered = new Set([...counts.values()].flatMap((c) => c.givers));
   const without = current(s).filter((m) => !ids.includes(m.id) && !covered.has(m.id)).map((m) => m.id);
-  if (counts.size === 0) return <p>Nobody has anything for {label(s, ids)} yet.</p>;
+  if (counts.size === 0) return <p>Nobody has anything for {label(s, ids)} yet{openEvents(s).length > 1 && event && ` for ${event.name}`}.</p>;
   return (
     <p>
       {[...counts.values()].sort((a, b) => b.n - a.n).map((c, i) => <span key={i}>{i > 0 && ", "}<b>{label(s, c.givers, { you: true })}</b> {c.n}</span>)}.

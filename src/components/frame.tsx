@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import { byId, current, forPath, label, sameSet } from "@/lib/people";
-import { Swatch, Swatches } from "./bits";
+import { EventPicker, Swatch, Swatches } from "./bits";
 import { signOut, switchPerson } from "./device";
 import type { Member } from "@/lib/types";
 import { useFamily } from "./family";
@@ -32,7 +32,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
   return (
     <div className={`app${dock ? " docked" : ""}`}>
       <nav className="rail" aria-label="Main">
-        <Link href="/" className="family">{s.family.name}</Link>
+        <div><Link href="/" className="family">{s.family.name}</Link><EventPicker /></div>
         <div>
           {nav.map((n) => (
             <Link key={n.href} href={n.href} className="navlink" aria-current={here(n.href)}>
@@ -62,7 +62,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
         )}
       </nav>
       <header className="bar no-print">
-        <Link href="/" className="family">{s.family.name}</Link>
+        <div className="where"><Link href="/" className="family">{s.family.name}</Link><EventPicker /></div>
         <Badge me={me} />
       </header>
       <main className="main">{children}</main>
