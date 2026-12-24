@@ -7,7 +7,8 @@ import { InviteAnswer } from "@/components/gift";
 import { useFamily } from "@/components/family";
 import { PasteForm } from "@/components/item-form";
 import { MemberForm, PinForm } from "@/components/person-forms";
-import { byId, current, forPath, giftName, giversIn, inEvent, isOver, openEvents, shortDate, isFirm, isTaken, label, us } from "@/lib/people";
+import { Between } from "@/components/settle";
+import { balances, byId, current, forPath, giftName, giversIn, inEvent, isOver, openEvents, shortDate, isFirm, isTaken, label, unpaid, us } from "@/lib/people";
 
 export default function Home() {
   const { s, event } = useFamily();
@@ -24,6 +25,8 @@ export default function Home() {
   const households = s.units.filter((u) => u.household && u.memberIds.length > 1).map((u) => u.memberIds);
   const over = openEvents(s).find(isOver);
   const others = current(s).filter((m) => m.id !== s.me && (!event || event.everyone || event.memberIds.includes(m.id)));
+  const owing = balances(s).filter((b) => b.lines.length > 0);
+  const nobody = unpaid(s).length;
   const alone = current(s).length === 1;
 
   return (
@@ -122,6 +125,13 @@ export default function Home() {
             <button className="btn quiet sm" onClick={hideTip}>No thanks</button>
           </div>
         </div>
+      )}
+      {(owing.length > 0 || nobody > 0) && (
+        <section className="stack">
+          <div className="spread"><h2>Settle up</h2><Link className="btn sm" href="/settle">See it all</Link></div>
+          {owing.map((b) => <Between key={b.ids.join()} b={b} brief />)}
+          {nobody > 0 && <p className="muted small">{nobody === 1 ? "One gift you're sharing has" : `${nobody} gifts you're sharing have`} nobody down as having paid, so {nobody === 1 ? "it isn't" : "they aren't"} counted yet.</p>}
+        </section>
       )}
       {form === "details" && <MemberForm m={me} onClose={() => setForm(null)} />}
       {form === "pin" && <PinForm onClose={() => setForm(null)} />}
