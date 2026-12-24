@@ -30,7 +30,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
   const atPinned = pinned && dock && dock.room.kind === pinned.kind && sameSet(dock.room.ids, pinned.ids);
 
   return (
-    <div className={`app${dock ? " docked" : ""}`}>
+    <div className={`app${dock ? " docked" : ""}${dockOpen ? " drawer" : ""}`}>
       <nav className="rail" aria-label="Main">
         <div><Link href="/" className="family">{s.family.name}</Link><EventPicker /></div>
         <div>

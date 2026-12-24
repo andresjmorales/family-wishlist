@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Confirm, Swatches } from "@/components/bits";
+import { Confirm, Swatches, WhoPaid } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle } from "@/components/gift";
-import { balances, byId, canRun, cost, giversIn, label, listNames, money, parsePrice, paidTogether, unpaid, us, type Balance, type Debt, type Row } from "@/lib/people";
+import { balances, byId, canRun, cost, giversIn, inOnIt, label, listNames, money, parsePrice, paidTogether, unpaid, us, type Balance, type Debt, type Row } from "@/lib/people";
 
 export default function SettleUp() {
   const { s } = useFamily();
@@ -54,15 +54,17 @@ export default function SettleUp() {
 function Between({ b }: { b: Balance }) {
   const { s, act, busy, say } = useFamily();
   const [asking, setAsking] = useState(false);
-  const them = label(s, b.ids);
-  const we = us(s).length > 1 ? label(s, us(s), { you: true }) : "You";
+  const theirs = inOnIt(b.ids, b.lines);
+  const them = label(s, theirs);
+  const ours = inOnIt(us(s), b.lines);
+  const we = label(s, ours, { you: true });
   const priced = b.lines.filter((l) => l.share !== null);
   const missing = b.lines.length - priced.length;
-  const says = b.net > 0 ? `${them} ${b.ids.length > 1 ? "owe" : "owes"} ${us(s).length > 1 ? we.replace(/^You/, "you") : "you"} ${money(b.net)}` : b.net < 0 ? `${we} owe ${them} ${money(-b.net)}` : priced.length ? `You're even with ${them}` : `Nothing to add up with ${them} yet`;
+  const says = b.net > 0 ? `${them} ${theirs.length > 1 ? "owe" : "owes"} ${we.replace(/^You/, "you")} ${money(b.net)}` : b.net < 0 ? `${we} owe ${them} ${money(-b.net)}` : priced.length ? `You're even with ${them}` : `Nothing to add up with ${them} yet`;
   return (
     <section className="card stack">
       <div className="spread">
-        <h2 className="row"><Swatches ids={b.ids} />{says}</h2>
+        <h2 className="row"><Swatches ids={theirs} />{says}</h2>
         {priced.length > 0 && <button className="btn strong" disabled={busy} onClick={() => setAsking(true)}>Mark as settled</button>}
       </div>
       {missing > 0 && <p className="small">{missing === 1 ? "One gift has" : `${missing} gifts have`} no price yet, so {missing === 1 ? "it isn't" : "they aren't"} counted. You can add it below.</p>}
@@ -95,14 +97,13 @@ function Line({ l }: { l: Debt }) {
   );
 }
 
-/** One gift, with who paid and how much. Whoever's giving it can put either right. */
+/** One gift, with who paid and how much. Whoever's giving it can put either right, and whoever paid can fix the price. */
 function Paid({ item, claim }: Row) {
   const { s, act, busy, say } = useFamily();
   const full = cost(item, claim);
   const [price, setPrice] = useState(full === null ? "" : money(full).slice(1));
-  const givers = giversIn(claim);
   const runs = canRun(s, claim);
-  const name = item.recipients.length ? label(s, item.recipients) : "";
+  const paidIt = !!claim.boughtBy && us(s).includes(claim.boughtBy);
   async function save() {
     const n = parsePrice(price);
     if (n === undefined) return say("That price doesn't look like a number.");
@@ -110,13 +111,10 @@ function Paid({ item, claim }: Row) {
   }
   return (
     <div className="plan-row">
-      <div><b><ItemTitle item={item} claim={claim} /></b><p className="small muted">For {name}</p></div>
-      {runs ? (
+      <div><b><ItemTitle item={item} claim={claim} /></b><p className="small muted">For {label(s, item.recipients)}</p></div>
+      {runs || paidIt ? (
         <div className="row">
-          <select aria-label="Who paid?" value={claim.boughtBy ?? ""} disabled={busy} onChange={(e) => act({ type: "editClaim", claimId: claim.id, boughtBy: e.target.value })}>
-            {!claim.boughtBy && <option value="" disabled>Who paid?</option>}
-            {[...new Set([...givers, s.me, ...(claim.boughtBy ? [claim.boughtBy] : [])])].filter((m) => !item.recipients.includes(m)).map((m) => <option key={m} value={m}>{m === s.me ? "You" : byId(s, m)?.name}{claim.boughtBy && " paid"}</option>)}
-          </select>
+          {runs ? <WhoPaid item={item} claim={claim} /> : <span className="small">{claim.boughtBy === s.me ? "You" : byId(s, claim.boughtBy!)?.name} paid</span>}
           {claim.boughtBy && <input className="price" aria-label="What it came to" value={price} inputMode="decimal" placeholder="$" onChange={(e) => setPrice(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />}
         </div>
       ) : <span className="small">{claim.boughtBy ? `${byId(s, claim.boughtBy)?.name} paid${full !== null ? ` ${money(full)}` : ""}` : ""}</span>}
@@ -128,7 +126,7 @@ function Done({ b }: { b: Balance }) {
   const { s, act, busy } = useFamily();
   return (
     <details className="removed">
-      <summary>Settled with {label(s, b.ids)} ({b.settled.length})</summary>
+      <summary>Settled with {label(s, inOnIt(b.ids, b.settled))} ({b.settled.length})</summary>
       <div className="card">
         {b.settled.map((l) => (
           <div key={l.claim.id} className="spread">

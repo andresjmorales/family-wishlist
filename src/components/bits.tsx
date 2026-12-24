@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { byId, covers, current, holdDelivery, label, openEvents, shortDate, type From, type Way } from "@/lib/people";
+import { byId, covers, current, giversIn, holdDelivery, label, openEvents, shortDate, type From, type Row, type Way } from "@/lib/people";
 import { splitLinks } from "@/lib/shop";
 import type { Claim, Delivery } from "@/lib/types";
 import { useFamily } from "./family";
@@ -148,6 +148,21 @@ export function EventPicker() {
     <select className="event" aria-label="Event" value={event?.id ?? "all"} onChange={(e) => lookAt(e.target.value)}>
       {open.map((e) => <option key={e.id} value={e.id}>{e.name}{e.day && `, ${shortDate(e.day)}`}</option>)}
       <option value="all">All events</option>
+    </select>
+  );
+}
+
+/** Usually one of the people giving it, but it can be anyone it isn't for. */
+export function WhoPaid({ item, claim }: Row) {
+  const { s, act, busy } = useFamily();
+  const givers = giversIn(claim);
+  const others = s.members.filter((m) => !givers.includes(m.id) && !item.recipients.includes(m.id) && (!m.archived || m.id === claim.boughtBy)).map((m) => m.id);
+  const list = (ids: string[]) => ids.map((m) => <option key={m} value={m}>{m === s.me ? "You" : byId(s, m)?.name}</option>);
+  return (
+    <select aria-label="Who paid?" value={claim.boughtBy ?? ""} disabled={busy} onChange={(e) => act({ type: "editClaim", claimId: claim.id, boughtBy: e.target.value })}>
+      {!claim.boughtBy && <option value="" disabled>Who paid?</option>}
+      <optgroup label="Giving it">{list(givers)}</optgroup>
+      {others.length > 0 && <optgroup label="Not giving it">{list(others)}</optgroup>}
     </select>
   );
 }
