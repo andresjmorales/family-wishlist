@@ -25,7 +25,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
   ];
   const me = byId(s, s.me)!;
   const others = current(s).filter((m) => m.id !== s.me);
-  const pairs = s.units.map((u) => current(s).filter((m) => m.unitId === u.id).map((m) => m.id)).filter((ids) => ids.length > 1);
+  const households = s.units.filter((u) => u.household && u.memberIds.length > 1).map((u) => u.memberIds);
   const here = (href: string) => (path === href ? "page" as const : undefined);
   const atPinned = pinned && dock && dock.room.kind === pinned.kind && sameSet(dock.room.ids, pinned.ids);
 
@@ -51,10 +51,10 @@ export function Frame({ children }: { children: React.ReactNode }) {
             <Link key={m.id} href={forPath([m.id])} className="navlink" aria-current={here(forPath([m.id]))}><Swatch wrap={m.wrap} />{m.name}</Link>
           ))}
         </div>
-        {pairs.length > 0 && (
+        {households.length > 0 && (
           <div>
-            <h2>Shared gifts</h2>
-            {pairs.map((ids) => (
+            <h2>Gift groups</h2>
+            {households.map((ids) => (
               <Link key={ids.join()} href={forPath(ids)} className="navlink" aria-current={here(forPath(ids))}><Swatches ids={ids} />{label(s, ids)}</Link>
             ))}
           </div>

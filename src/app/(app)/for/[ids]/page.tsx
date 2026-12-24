@@ -8,7 +8,7 @@ import { useFamily } from "@/components/family";
 import { Coverage, Gift } from "@/components/gift";
 import { ItemForm, PasteForm } from "@/components/item-form";
 import type { Member } from "@/lib/types";
-import { byId, forPath, current, giftName, holdDelivery, isTaken, label, shortDate } from "@/lib/people";
+import { byId, forPath, giftName, holdDelivery, householdOf, isTaken, label, shortDate } from "@/lib/people";
 
 export default function PersonPage() {
   const { s, pinRoom, say } = useFamily();
@@ -35,7 +35,7 @@ export default function PersonPage() {
   const wishes = all.filter((i) => i.kind === "wish" && pass(i));
   const ideas = all.filter((i) => i.kind === "idea" && pass(i));
   const onlyMe = mineToo && ids.length === 1;
-  const unitmates = ids.length === 1 && people[0].unitId ? current(s).filter((m) => m.unitId === people[0].unitId).map((m) => m.id) : [];
+  const unitmates = (ids.length === 1 && householdOf(s, ids[0])?.memberIds) || [];
 
   return (
     <div className="stack-lg">

@@ -7,7 +7,6 @@ export type RoomKind = "sans" | "dm";
 export interface Member {
   id: string;
   name: string;
-  unitId: string | null;
   wrap: number;
   address: string;
   homeFrom: string | null; // prefers deliveries from this day on, YYYY-MM-DD
@@ -17,9 +16,12 @@ export interface Member {
   archived: boolean;
 }
 
+/** People who give together: a household, or any other group, like siblings. */
 export interface Unit {
   id: string;
   name: string;
+  household: boolean; // shares money and gets gifts together; at most one each
+  memberIds: string[]; // only people still in the family
 }
 
 export interface Claim {
@@ -34,7 +36,7 @@ export interface Claim {
   optionIds: string[]; // empty until they've decided which
   amount: number | null; // gift cards only
   createdAt: string;
-  givers: { memberId: string; state: "in" | "invited"; invitedBy: string | null }[];
+  givers: { memberId: string; state: "in" | "invited"; invitedBy: string | null }[]; // in, with invitedBy: put down by them
 }
 
 export interface Option {
@@ -50,6 +52,7 @@ export interface Item {
   id: string;
   kind: "wish" | "idea";
   audience: "family" | "unit" | "me"; // me: only whoever added it
+  unitId: string | null; // which group, when the audience is one
   isCard: boolean; // a gift card; the title is the store
   title: string;
   url: string | null;

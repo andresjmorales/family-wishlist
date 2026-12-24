@@ -16,7 +16,8 @@ One place for everyone's wishlists, instead of a pile of docs and a group chat f
 - **Options and gift cards.** List a few you'd be happy with and say whether you want one or more. Gift cards have their own form, and several people can give one.
 - **"Sans" chats.** Every person's page has a chat beside it that everyone *except* them can read. Leave out two people, or message someone directly.
 - **Go in together.** Ask specific people, or let anyone join.
-- **Couples and households** can claim gifts as one, keep private ideas, and be given shared gifts. Either of them can still give on their own.
+- **Gift groups.** Couples and households can claim gifts as one, keep private ideas, and be given shared gifts. Siblings, or any other group, can claim as one too, and still settle up with whoever paid. You can be in several, and still give on your own.
+- **Claim for someone else** when they've told you what they're getting but won't be putting it in themselves.
 - **The store.** Bought too much? Put it out, and someone else can take it over as their gift. It keeps track of who still owes whom.
 - **Surprises that aren't on a list**, visible to everyone else, only to you and your partner, or only to you.
 - **In person, shipped ahead, or card now and ship later.** Print a card for the day when the gift comes afterwards. Gift plans lists what still has to ship, with addresses and when people would like it delivered.

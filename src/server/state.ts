@@ -1,6 +1,6 @@
 import { db, type Tx } from "./db";
-import { canEnterRoom, canRestore, canSeeClaims, canSeeItem, type VisItem } from "./visibility";
-import type { Claim, Item, Member, Room, State } from "@/lib/types";
+import { canEnterRoom, canRestore, canSeeClaims, canSeeItem, groupsOf, type VisItem } from "./visibility";
+import type { Claim, Item, Member, Room, State, Unit } from "@/lib/types";
 
 /** How long a removed gift can be put back. */
 export const RESTORE_DAYS = 30;
@@ -19,13 +19,23 @@ export async function readState(me: Me): Promise<State> {
   return (await db().begin("isolation level repeatable read read only", (tx) => loadState(tx, me))) as State;
 }
 
+/** The family's groups, with only the people still in the family. Households come first. */
+export async function loadUnits(tx: Tx, familyId: string): Promise<Unit[]> {
+  const rows = await tx`
+    select u.id, u.name, u.household,
+      (select coalesce(array_agg(m.id::text order by m.created_at, m.name), '{}') from wishlist.unit_members um
+        join wishlist.members m on m.id = um.member_id where um.unit_id = u.id and m.archived_at is null) as member_ids
+    from wishlist.units u where u.family_id = ${familyId} order by u.household desc, u.name`;
+  return rows.map((u) => ({ id: u.id, name: u.name, household: u.household, memberIds: u.member_ids }));
+}
+
 /** Everything `me` is allowed to know about their family, and nothing else. */
 export async function loadState(tx: Tx, me: Me): Promise<State> {
   const fid = me.familyId;
   const [family] = await tx`select name, invite_code, rev from wishlist.families where id = ${fid}`;
-  const units = await tx`select id, name from wishlist.units where family_id = ${fid} order by name`;
+  const units = await loadUnits(tx, fid);
   const memberRows = await tx`
-    select id, name, unit_id, wrap, address, home_from::text as home_from, about,
+    select id, name, wrap, address, home_from::text as home_from, about,
            pin_hash is not null as has_pin, is_organizer, archived_at is not null as archived
     from wishlist.members where family_id = ${fid} order by created_at, name`;
   const itemRows = await tx`
@@ -59,7 +69,6 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
   const members: Member[] = memberRows.map((m) => ({
     id: m.id,
     name: m.name,
-    unitId: m.unit_id,
     wrap: m.wrap,
     address: m.address,
     homeFrom: m.home_from,
@@ -68,9 +77,9 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
     isOrganizer: m.is_organizer,
     archived: m.archived,
   }));
-  const unitOf = (id: string) => members.find((m) => m.id === id)?.unitId ?? null;
+  const groups = groupsOf(units);
   const gone = new Set(members.filter((m) => m.archived).map((m) => m.id));
-  const viewer = { id: me.id, unitId: unitOf(me.id) };
+  const viewer = { id: me.id };
 
   const claimsByItem = new Map<string, Claim[]>();
   for (const c of claimRows) {
@@ -101,6 +110,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
     const vis: VisItem = {
       kind: i.kind,
       audience: i.audience,
+      unitId: i.unit_id,
       addedBy: i.added_by,
       withdrawn: i.withdrawn_at !== null,
       removedBy: i.removed_by,
@@ -108,7 +118,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       participants: claims.flatMap((c) => c.givers.map((g) => g.memberId)),
     };
     const restorable = canRestore(viewer, vis) && Date.now() - i.withdrawn_at.getTime() < RESTORE_DAYS * 86_400_000;
-    if (!canSeeItem(viewer, vis, unitOf)) {
+    if (!canSeeItem(viewer, vis, groups)) {
       if (restorable) removed.push({ id: i.id, title: i.title, isCard: i.is_card, recipients: i.recipients });
       continue;
     }
@@ -117,6 +127,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       id: i.id,
       kind: i.kind,
       audience: i.audience,
+      unitId: i.unit_id,
       isCard: i.is_card,
       title: i.title,
       url: i.url,
@@ -152,7 +163,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
     me: me.id,
     family: { name: family.name, inviteCode: family.invite_code },
     members,
-    units: units.map((u) => ({ id: u.id, name: u.name })),
+    units,
     items,
     removed,
     rooms,

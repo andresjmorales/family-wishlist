@@ -1,4 +1,4 @@
-import type { Claim, Item, Member, Option, State } from "./types";
+import type { Claim, Item, Member, Option, State, Unit } from "./types";
 
 export const byId = (s: State, id: string): Member | undefined => s.members.find((m) => m.id === id);
 export const current = (s: State) => s.members.filter((m) => !m.archived);
@@ -8,14 +8,16 @@ export function listNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-/** Names people, folding a whole unit into its own name ("Mom & Dad"). */
+/** Names people, folding a whole group into its own name ("Mom & Dad"). */
 export function label(s: State, ids: string[], opts: { you?: boolean } = {}): string {
   const left = new Set(ids);
   const names: string[] = [];
-  for (const u of s.units) {
-    const inUnit = current(s).filter((m) => m.unitId === u.id).map((m) => m.id);
+  // People can be in several. An exact match says it best, then households, then the bigger group.
+  const exact = (u: Unit) => Number(sameSet(u.memberIds, ids));
+  const order = [...s.units].sort((a, b) => exact(b) - exact(a) || Number(b.household) - Number(a.household) || b.memberIds.length - a.memberIds.length);
+  for (const { name, memberIds: inUnit } of order) {
     if (inUnit.length > 1 && inUnit.every((m) => left.has(m)) && !(opts.you && left.has(s.me) && inUnit.includes(s.me))) {
-      names.push(u.name);
+      names.push(name);
       inUnit.forEach((m) => left.delete(m));
     }
   }
@@ -24,11 +26,28 @@ export function label(s: State, ids: string[], opts: { you?: boolean } = {}): st
   return listNames([...you, ...singles, ...names]);
 }
 
-/** Me and whoever I usually give with. */
-export function us(s: State): string[] {
-  const unit = byId(s, s.me)?.unitId;
-  return unit ? current(s).filter((m) => m.unitId === unit).map((m) => m.id) : [s.me];
+export const householdOf = (s: State, id: string): Unit | undefined => s.units.find((u) => u.household && u.memberIds.includes(id));
+/** Me and my household. */
+export const us = (s: State): string[] => householdOf(s, s.me)?.memberIds ?? [s.me];
+/** Every group I'm in. My household comes first. */
+export const myGroups = (s: State): Unit[] => s.units.filter((u) => u.memberIds.includes(s.me));
+
+/** Who a gift is from: one of my groups (by id), only me, or people I'm writing it down for. */
+export type From = string | "me" | "others";
+export interface Way { id: string; ids: string[] }
+/** The groups I could give this as, without anyone it's for. */
+export function waysToGive(s: State, without: string[]): Way[] {
+  const ways = myGroups(s).map((u) => ({ id: u.id, ids: u.memberIds.filter((m) => !without.includes(m)) })).filter((w) => w.ids.length > 1);
+  return ways.filter((w, i) => ways.findIndex((x) => sameSet(x.ids, w.ids)) === i);
 }
+/** We give as a household unless told otherwise. Any other group has to be picked. */
+export const usualWay = (s: State, ways: Way[]): From => ways.find((w) => w.id === householdOf(s, s.me)?.id)?.id ?? "me";
+
+/** Whoever I can take off a claim: me, my household, and anyone I put down for it. */
+export const canTakeOff = (s: State, c: Claim): string[] =>
+  c.givers.filter((g) => g.state === "in" && (us(s).includes(g.memberId) || g.invitedBy === s.me)).map((g) => g.memberId);
+/** The people giving it run it, and so does whoever put them down for it. */
+export const canRun = (s: State, c: Claim): boolean => c.givers.some((g) => g.state === "in" && (g.memberId === s.me || g.invitedBy === s.me));
 
 export const giversIn = (c: Claim) => c.givers.filter((g) => g.state === "in").map((g) => g.memberId);
 

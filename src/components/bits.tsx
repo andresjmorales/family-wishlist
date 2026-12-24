@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { byId, current, holdDelivery, label, shortDate } from "@/lib/people";
+import { byId, current, holdDelivery, label, shortDate, type From, type Way } from "@/lib/people";
 import { splitLinks } from "@/lib/shop";
 import type { Claim, Delivery } from "@/lib/types";
 import { useFamily } from "./family";
@@ -100,15 +100,34 @@ export function Menu({ name, children }: { name: string; children: React.ReactNo
   );
 }
 
-/** For couples and households: are we giving this, or is it only from me? */
-export function GiveAs({ team, solo, onChange }: { team: string[]; solo: boolean; onChange: (solo: boolean) => void }) {
+/** Are we giving this, and which "we"? Or is it only from me? */
+export function GiveAs({ ways, value, onChange, others }: { ways: Way[]; value: From; onChange: (from: From) => void; others?: boolean }) {
   const { s } = useFamily();
-  if (team.length < 2) return null;
+  if (!ways.length) return null;
+  if (ways.length > 1) return (
+    <label className="row small give-as">From
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {ways.map((w) => <option key={w.id} value={w.id}>{label(s, w.ids)}</option>)}
+        <option value="me">Just me</option>
+        {others && <option value="others">Someone else…</option>}
+      </select>
+    </label>
+  );
   return (
     <div className="seg sm" role="group" aria-label="Giving as">
-      <button type="button" aria-pressed={!solo} onClick={() => onChange(false)}>{label(s, team)}</button>
-      <button type="button" aria-pressed={solo} onClick={() => onChange(true)}>Just me</button>
+      <button type="button" aria-pressed={value === ways[0].id} onClick={() => onChange(ways[0].id)}>{label(s, ways[0].ids)}</button>
+      <button type="button" aria-pressed={value === "me"} onClick={() => onChange("me")}>Just me</button>
     </div>
+  );
+}
+
+/** A question that's nearly always already answered right. Shows the answer, and opens to change it. */
+export function Tucked({ question, answer, children }: { question: string; answer: string; children: React.ReactNode }) {
+  return (
+    <details className="tucked">
+      <summary><b>{question}</b> <span>{answer}</span></summary>
+      <fieldset><legend className="sr">{question}</legend>{children}</fieldset>
+    </details>
   );
 }
 
@@ -123,14 +142,13 @@ export function HowGiven({ value, onChange, name, disabled, to }: { value: Deliv
   const { s } = useFamily();
   const later = to.map((id) => byId(s, id)).filter((m) => m && holdDelivery(m));
   return (
-    <fieldset>
-      <legend>How will they get it?</legend>
+    <Tucked question="How will they get it?" answer={HOW[value][0]}>
       {(Object.keys(HOW) as Delivery[]).map((k) => (
         <label key={k} className="check"><input type="radio" name={name} checked={value === k} disabled={disabled} onChange={() => onChange(k)} />
           <span>{HOW[k][0]}<small style={{ display: "block" }}>{HOW[k][1]}</small></span></label>
       ))}
       {later.map((m) => <p key={m!.id} className="small">For anything shipped, {m!.name} prefers delivery on or after {shortDate(m!.homeFrom!)}.</p>)}
-    </fieldset>
+    </Tucked>
   );
 }
 

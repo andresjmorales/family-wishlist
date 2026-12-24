@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { byId, current, freeOptions, giftName, giversIn, isFirm, isTaken, label, liveOptions, money, us } from "@/lib/people";
+import { byId, canRun, canTakeOff, current, freeOptions, giftName, giversIn, isFirm, isTaken, label, liveOptions, money, us, usualWay, waysToGive, type From } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Menu, Picture, Swatches, Swatch } from "./bits";
+import { Confirm, DeliveryChip, GiveAs, HowGiven, Linked, Menu, PickPeople, Picture, Swatches, Swatch } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm, parsePrice } from "./item-form";
 
@@ -63,30 +63,40 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
   const { s, act, busy, openRoom, say } = useFamily();
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [soloPick, setSolo] = useState(item.audience === "me");
+  const [fromPick, setFrom] = useState<From | null>(null);
+  const [namedNow, setNamed] = useState<string[]>([]);
   const forMe = item.claims === null;
   const claims = item.claims ?? [];
-  const team = us(s).filter((m) => !item.recipients.includes(m));
+  const givers = claims.flatMap(giversIn);
+  const ways = waysToGive(s, [...item.recipients, ...givers]);
+  // Giving as a group shows it to them, so a private idea starts with whoever already sees it.
+  const usual = item.audience === "family" ? usualWay(s, ways) : ways.find((w) => item.audience === "unit" && w.id === item.unitId)?.id ?? "me";
   const [another, setAnother] = useState(false);
   const [pickedNow, setPicked] = useState<string[]>([]);
   const [amount, setAmount] = useState("");
-  const solo = soloPick || team.length < 2;
+  const way = ways.find((w) => w.id === (fromPick ?? usual));
+  const forOthers = fromPick === "others";
   const myClaim = claims.find((c) => giversIn(c).includes(s.me));
   const taken = isTaken(item);
   const others = item.recipients.filter((r) => !viewing.includes(r));
+  const seers = (item.audience === "unit" && s.units.find((u) => u.id === item.unitId)?.memberIds.filter((m) => !item.recipients.includes(m))) || [];
   const canRemove = us(s).includes(item.addedBy);
   const changedSince = item.ownerEditedAt && myClaim && item.ownerEditedAt > myClaim.createdAt;
 
-  const choosing = !forMe && !myClaim && !item.withdrawn && (!taken || another);
+  const choosing = !forMe && !item.withdrawn && (forOthers || (!myClaim && (!taken || another)));
+  const named = namedNow.filter((m) => current(s).some((x) => x.id === m) && !item.recipients.includes(m) && !givers.includes(m));
+  const from = forOthers ? named : way ? way.ids : [s.me];
+  const alongside = another || (forOthers && taken);
   // Someone may have taken or removed an option since it was ticked.
-  const picked = pickedNow.filter((o) => (another ? liveOptions(item) : freeOptions(item)).some((x) => x.id === o));
-  const what = another ? " another" : item.isCard ? " one" : !liveOptions(item).length ? "" : !picked.length ? " one of these" : picked.length === 1 ? " this one" : " these";
-  const simple = team.length < 2 && !liveOptions(item).length;
+  const picked = pickedNow.filter((o) => (alongside ? liveOptions(item) : freeOptions(item)).some((x) => x.id === o));
+  const what = alongside ? " another" : item.isCard ? " one" : !liveOptions(item).length ? "" : !picked.length ? " one of these" : picked.length === 1 ? " this one" : " these";
+  const simple = !ways.length && !liveOptions(item).length;
 
-  function claim(status: Status, alongside = false) {
+  function startOver() { setFrom(null); setNamed([]); setAnother(false); }
+  async function claim(status: Status, extra = alongside) {
     const howMuch = parsePrice(amount);
     if (howMuch === undefined) return say("That amount doesn't look like a number.");
-    return act({ type: "claim", itemId: item.id, status, withUnit: !solo, alongside, optionIds: picked, amount: item.isCard ? howMuch : null });
+    if (await act({ type: "claim", itemId: item.id, status, from, alongside: extra, optionIds: picked, amount: item.isCard ? howMuch : null })) startOver();
   }
   // Others would be left holding it, so for them it stays up, marked.
   const othersIn = claims.flatMap((c) => c.givers).some((g) => !us(s).includes(g.memberId));
@@ -105,7 +115,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
             {item.url && <span className="muted shop">{shopName(item.url)}</span>}
             {item.favorite && <span className="chip hot">Favorite</span>}
             {others.length > 0 && <span className="chip">Also for {label(s, others, { you: true }).replace(/^You/, "you")}</span>}
-            {item.audience !== "family" && <span className="chip">{item.audience === "me" && item.addedBy !== s.me ? "Private" : item.audience === "unit" && team.length > 1 ? `Only ${label(s, team)} can see this` : "Only you can see this"}</span>}
+            {item.audience !== "family" && <span className="chip">{seers.length > 1 ? `Only ${label(s, seers)} can see this` : item.addedBy !== s.me ? "Private" : "Only you can see this"}</span>}
             {item.withdrawn && <span className="chip hot">Taken off the wishlist</span>}
             {changedSince && <span className="chip hot">Edited since you claimed it</span>}
             {item.kind === "idea" && item.addedBy !== s.me && <span className="muted">{byId(s, item.addedBy)?.name}&apos;s idea</span>}
@@ -117,6 +127,7 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
           {!item.withdrawn && forMe && <><button className="btn quiet sm" onClick={() => setEditing(true)}>Edit</button><button className="btn quiet sm" onClick={() => setRemoving(true)} disabled={busy}>Remove</button></>}
           {!item.withdrawn && !forMe && (
             <Menu name={`More for ${giftName(item)}`}>
+              {item.audience === "family" && <button className="navlink" onClick={() => setFrom("others")}>Claim for someone else</button>}
               <button className="navlink" onClick={() => setEditing(true)}>Edit item</button>
               {canRemove && <button className="navlink" onClick={() => setRemoving(true)}>Remove item</button>}
             </Menu>
@@ -124,22 +135,29 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
         </div>
       </div>
 
-      <Options item={item} picked={picked} onPick={choosing ? setPicked : undefined} again={another} />
+      <Options item={item} picked={picked} onPick={choosing ? setPicked : undefined} again={alongside} />
 
       {claims.map((c) => <ClaimBox key={c.id} claim={c} item={item} />)}
 
+      {choosing && forOthers && <PickPeople legend="Who's getting it?" value={named} onChange={setNamed} without={[s.me, ...item.recipients, ...givers]} hint="For when they told you, but won't be putting it in here. They'll see it under their name." />}
       {!forMe && (
         <div className="row">
-          {choosing && <GiveAs team={team} solo={solo} onChange={setSolo} />}
+          {choosing && !forOthers && <GiveAs ways={ways} value={way?.id ?? "me"} onChange={setFrom} others={item.audience === "family"} />}
           {choosing && item.isCard && <input className="amount" aria-label="How much" placeholder="How much? $" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />}
-          {!myClaim && !taken && (
+          {choosing && forOthers && (
+            <>
+              <button className="btn strong sm" disabled={busy || !named.length} onClick={() => claim("committed")}>Claim{what}{named.length > 0 && ` for ${label(s, named)}`}</button>
+              <button className="btn quiet sm" onClick={startOver}>Never mind</button>
+            </>
+          )}
+          {!forOthers && !myClaim && !taken && (
             <>
               <button className="btn strong sm" disabled={busy} onClick={() => claim("committed")}>Claim{what}</button>
               <button className="btn sm" disabled={busy} onClick={() => claim("thinking")}>Mark as maybe</button>
             </>
           )}
-          {!myClaim && taken && !item.withdrawn && (another
-            ? <button className="btn strong sm" disabled={busy} onClick={() => claim("committed", true)}>Claim{what}</button>
+          {!forOthers && !myClaim && taken && !item.withdrawn && (another
+            ? <button className="btn strong sm" disabled={busy} onClick={() => claim("committed")}>Claim{what}</button>
             : <button className="btn quiet sm" disabled={busy} onClick={() => (simple ? claim("committed", true) : setAnother(true))}>Get another one</button>)}
           <button className="btn quiet sm" onClick={() => openRoom({ kind: "sans", ids: item.recipients }, item)}>Discuss</button>
         </div>
@@ -160,14 +178,16 @@ export function Gift({ item, viewing }: { item: Item; viewing: string[] }) {
 export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
   const { s, act, busy, openRoom } = useFamily();
   const [open, setOpen] = useState<"all" | "together" | null>(null);
-  const [soloPick, setSolo] = useState(false);
+  const [fromPick, setFrom] = useState<From | null>(null);
   const inIds = giversIn(claim);
   const invited = claim.givers.filter((g) => g.state === "invited").map((g) => g.memberId);
   const amIn = inIds.includes(s.me);
   const invite = claim.givers.find((g) => g.memberId === s.me && g.state === "invited");
-  // Joining as us only makes sense for whoever isn't in it already.
-  const team = us(s).filter((m) => !item.recipients.includes(m) && !inIds.includes(m));
-  const solo = soloPick || team.length < 2;
+  // Joining as a group only makes sense for whoever isn't in it already.
+  const ways = waysToGive(s, [...item.recipients, ...inIds]);
+  const way = ways.find((w) => w.id === (fromPick ?? usualWay(s, ways)));
+  const from = way ? way.ids : [s.me];
+  const runs = canRun(s, claim);
   const canAsk = current(s).some((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
 
   return (
@@ -184,7 +204,7 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
           {claim.inStore && <span className="chip hot">In the store</span>}
           {claim.openToJoin && <span className="chip hot">Room for more people</span>}
         </div>
-        {amIn && (
+        {runs && (
           <div className="row">
             <button className="btn sm" aria-expanded={!!open} onClick={() => setOpen(open ? null : "all")}>{open ? "Done" : "Edit claim"}</button>
             {!open && claim.status !== "given" && canAsk && <button className="btn sm" onClick={() => setOpen("together")}>Go in together</button>}
@@ -198,13 +218,13 @@ export function ClaimBox({ claim, item }: { claim: Claim; item: Item }) {
 
       {!amIn && !invite && (
         <div className="row">
-          {(claim.inStore || claim.openToJoin) && <GiveAs team={team} solo={solo} onChange={setSolo} />}
-          {claim.inStore && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, withUnit: !solo })}>Take it</button>}
-          {claim.openToJoin && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, withUnit: !solo })}>Join in</button>}
+          {(claim.inStore || claim.openToJoin) && <GiveAs ways={ways} value={way?.id ?? "me"} onChange={setFrom} />}
+          {claim.inStore && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId: claim.id, from })}>Take it</button>}
+          {claim.openToJoin && <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "joinClaim", claimId: claim.id, from })}>Join in</button>}
           <button className="btn sm" onClick={() => openRoom({ kind: "dm", ids: [...new Set([s.me, ...inIds])] }, item)}>Message {label(s, inIds)}</button>
         </div>
       )}
-      {amIn && open && <ClaimControls claim={claim} item={item} together={open === "together"} />}
+      {runs && open && <ClaimControls claim={claim} item={item} together={open === "together"} />}
     </div>
   );
 }
@@ -235,7 +255,9 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
   const inIds = giversIn(claim);
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
-  const teamIn = us(s).filter((m) => inIds.includes(m));
+  const amIn = inIds.includes(s.me);
+  const ours = canTakeOff(s, claim);
+  const leave = (memberIds: string[]) => act({ type: "leaveClaim", claimId: claim.id, memberIds });
 
   // Not the ones somebody else has settled on, unless it's ours already.
   const free = freeOptions(item);
@@ -279,7 +301,7 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
             const asked = claim.givers.some((g) => g.memberId === m.id);
             return (
               <button key={m.id} type="button" className="pick" aria-pressed={asked} disabled={busy} onClick={() => act({ type: asked ? "uninvite" : "invite", claimId: claim.id, memberId: m.id })}>
-                <Swatch wrap={m.wrap} />{asked ? `Asked ${m.name}` : us(s).includes(m.id) ? `Add ${m.name}` : `Ask ${m.name}`}
+                <Swatch wrap={m.wrap} />{asked ? `Asked ${m.name}` : m.id === s.me ? "Add me" : us(s).includes(m.id) ? `Add ${m.name}` : `Ask ${m.name}`}
               </button>
             );
           })}
@@ -294,8 +316,12 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
         {claim.status !== "given" && (claim.inStore
           ? <button className="btn sm" disabled={busy} onClick={() => edit({ inStore: false })}>Take it out of the store</button>
           : <button className="btn sm" disabled={busy} onClick={() => edit({ inStore: true })}>Put it in the store</button>)}
-        {teamIn.length > 1 && <button className="btn sm danger" disabled={busy} onClick={() => act({ type: "leaveClaim", claimId: claim.id, withUnit: true })}>We&apos;re not getting this</button>}
-        <button className="btn sm danger" disabled={busy} onClick={() => act({ type: "leaveClaim", claimId: claim.id, withUnit: false })}>{teamIn.length > 1 ? "Take just me off" : "I'm not getting this"}</button>
+        {!amIn ? <button className="btn sm danger" disabled={busy} onClick={() => leave(ours)}>{ours.length > 1 ? "Take them off" : `Take ${byId(s, ours[0])?.name} off`}</button> : (
+          <>
+            {ours.length > 1 && <button className="btn sm danger" disabled={busy} onClick={() => leave(ours)}>We&apos;re not getting this</button>}
+            <button className="btn sm danger" disabled={busy} onClick={() => leave([s.me])}>{ours.length > 1 ? "Take just me off" : "I'm not getting this"}</button>
+          </>
+        )}
       </div>
       {!claim.inStore && claim.status !== "given" && <p className="small muted">The store is for things you&apos;ve bought and would let someone else give instead.</p>}
     </div>

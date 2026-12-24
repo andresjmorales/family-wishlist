@@ -21,7 +21,7 @@ export default function Home() {
   const myWishes = s.items.filter((i) => i.recipients.includes(s.me)).length;
   const invites = s.items.flatMap((i) => (i.claims ?? []).filter((c) => c.givers.some((g) => g.memberId === s.me && g.state === "invited")).map((c) => ({ i, c })));
   const withdrawn = s.items.filter((i) => i.withdrawn && i.claims?.some((c) => giversIn(c).includes(s.me)));
-  const shared = s.units.map((u) => current(s).filter((m) => m.unitId === u.id).map((m) => m.id)).filter((ids) => ids.length > 1);
+  const households = s.units.filter((u) => u.household && u.memberIds.length > 1).map((u) => u.memberIds);
   const alone = current(s).length === 1;
 
   return (
@@ -96,11 +96,11 @@ export default function Home() {
           })}
         </div>
       </section>
-      {shared.length > 0 && (
+      {households.length > 0 && (
         <section className="stack">
-          <h2>Shared gifts</h2>
+          <h2>Gift groups</h2>
           <div className="row">
-            {shared.map((ids) => <Link key={ids.join()} className="btn" href={forPath(ids)}><Swatches ids={ids} />{label(s, ids)}</Link>)}
+            {households.map((ids) => <Link key={ids.join()} className="btn" href={forPath(ids)}><Swatches ids={ids} />{label(s, ids)}</Link>)}
           </div>
         </section>
       )}

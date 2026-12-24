@@ -93,6 +93,9 @@ legend { font-weight: 600; font-size: 0.9rem; padding: 0; margin-bottom: 0.4rem;
 .pick:has(input:checked), .pick[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--ground); }
 .seg { display: inline-flex; padding: 0.2rem; background: var(--sunk); border: 1px solid var(--line); border-radius: 0.7rem; flex-wrap: wrap; }
 .seg button { border: 0; background: none; padding: 0.3rem 0.8rem; min-height: 2rem; border-radius: 0.5rem; font-weight: 600; font-size: 0.9rem; color: var(--muted); cursor: pointer; }
+.give-as { flex-wrap: nowrap; font-weight: 600; }
+.give-as select { width: auto; max-width: 14rem; min-height: 2.1rem; padding: 0.2rem 0.5rem; font-size: 0.875rem; font-weight: 600; }
+select.auto { width: auto; }
 .seg.sm { padding: 0.1rem; }
 .seg.sm button { min-height: 1.8rem; padding: 0.15rem 0.6rem; font-size: 0.85rem; }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgb(28 32 64 / 0.18); }
@@ -236,6 +239,10 @@ dialog .inside { padding: 1.25rem; display: grid; gap: 1.1rem; }
 .toast:popover-open { display: flex; }
 .toast button { background: none; border: 0; padding: 0.2rem 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 .removed summary { cursor: pointer; font-weight: 600; color: var(--muted); padding: 0.3rem 0; }
+.tucked summary { cursor: pointer; font-size: 0.9rem; padding: 0.2rem 0; }
+.tucked summary b { font-weight: 600; }
+.tucked summary span { color: var(--muted); }
+.tucked fieldset { padding: 0.5rem 0 0.2rem 1.1rem; }
 .removed .card { margin: 0.5rem 0; padding-block: 0.4rem; }
 .option-row .picture-field { grid-column: 1 / -1; }
 .option-row > div.picture-field > .btn:only-child { padding-inline: 0; }

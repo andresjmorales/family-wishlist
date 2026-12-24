@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { db, UserError, type Tx } from "./db";
 import { hashPin, insertMember, newInviteCode, WRAPS } from "./identity";
-import { loadState, RESTORE_DAYS, type Me } from "./state";
+import { loadState, loadUnits, RESTORE_DAYS, type Me } from "./state";
 import { checkUploads } from "./uploads";
-import { canEnterRoom, canRestore, canSeeItem, isRecipient, type Viewer, type VisItem } from "./visibility";
+import { canEnterRoom, canRestore, canSeeItem, groupsOf, isRecipient, type Groups, type Viewer, type VisItem } from "./visibility";
 import type { Notice } from "./push";
 import { isFirm, isTaken, listNames } from "@/lib/people";
 import type { Option, State } from "@/lib/types";
@@ -26,6 +26,9 @@ const pick = z.enum(["one", "any"]);
 const options = z.array(z.object({ id: id.optional(), title, url: url.default(null), price: price.default(null), image })).max(20, "That's a lot of options. Keep it to 20.");
 const optionIds = ids;
 const amount = price;
+/** Everyone giving it. Just me, unless it says otherwise. */
+const from = ids.optional();
+const audience = z.enum(["family", "unit", "me"]);
 const pin = z.string().regex(/^\d{4,8}$/, "A PIN is 4 to 8 digits.");
 
 export const Action = z.discriminatedUnion("type", [
@@ -33,22 +36,23 @@ export const Action = z.discriminatedUnion("type", [
     type: z.literal("addItems"),
     recipients: ids.refine((r) => r.length > 0, "Pick who it's for."),
     kind: z.enum(["wish", "idea"]),
-    audience: z.enum(["family", "unit", "me"]).default("family"),
+    audience: audience.default("family"),
+    unitId: id.nullable().default(null), // which group, when the audience is one
     items: z.array(z.object({ title, url: url.default(null), price: price.default(null), image, notes: text(1000).default(""), favorite: z.boolean().default(false), isCard: isCard.default(false), options: options.default([]), pick: pick.default("one") })).min(1).max(200),
-    claim: z.object({ status, delivery: delivery.default("wrap"), withUnit: z.boolean() }).nullable().default(null),
+    claim: z.object({ status, delivery: delivery.default("wrap"), from }).nullable().default(null),
   }),
-  z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), isCard: isCard.optional(), options: options.optional(), pick: pick.optional(), audience: z.enum(["family", "unit", "me"]).optional(), recipients: ids.optional() }),
+  z.object({ type: z.literal("editItem"), itemId: id, title, url, price, image, notes: text(1000), favorite: z.boolean(), isCard: isCard.optional(), options: options.optional(), pick: pick.optional(), audience: audience.optional(), unitId: id.nullable().default(null), recipients: ids.optional() }),
   z.object({ type: z.literal("removeItem"), itemId: id }),
   z.object({ type: z.literal("restoreItem"), itemId: id }),
 
-  z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), withUnit: z.boolean(), alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
+  z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), from, alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
   z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional() }),
   z.object({ type: z.literal("invite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("uninvite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("answerInvite"), claimId: id, yes: z.boolean() }),
-  z.object({ type: z.literal("joinClaim"), claimId: id, withUnit: z.boolean() }),
-  z.object({ type: z.literal("leaveClaim"), claimId: id, withUnit: z.boolean() }),
-  z.object({ type: z.literal("takeFromStore"), claimId: id, withUnit: z.boolean() }),
+  z.object({ type: z.literal("joinClaim"), claimId: id, from }),
+  z.object({ type: z.literal("leaveClaim"), claimId: id, memberIds: ids.optional() }),
+  z.object({ type: z.literal("takeFromStore"), claimId: id, from }),
 
   z.object({ type: z.literal("say"), kind: z.enum(["sans", "dm"]), memberIds: ids, body: text(4000).min(1), itemId: id.nullable().default(null) }),
   z.object({ type: z.literal("markRead"), kind: z.enum(["sans", "dm"]), memberIds: ids, lastId: z.number().int() }),
@@ -59,7 +63,7 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("removeMember"), memberId: id }),
   z.object({ type: z.literal("setPin"), pin: pin.nullable() }),
   z.object({ type: z.literal("clearPin"), memberId: id }),
-  z.object({ type: z.literal("saveUnit"), unitId: id.nullable(), name: text(60).min(1, "A name is needed."), memberIds: ids.refine((m) => m.length > 1, "A unit needs at least two people.") }),
+  z.object({ type: z.literal("saveUnit"), unitId: id.nullable(), name: text(60).min(1, "A name is needed."), household: z.boolean(), memberIds: ids.refine((m) => m.length > 1, "A group needs at least two people.") }),
   z.object({ type: z.literal("removeUnit"), unitId: id }),
   z.object({ type: z.literal("renameFamily"), name: text(60).min(1, "A name is needed.") }),
   z.object({ type: z.literal("newInvite") }),
@@ -77,6 +81,7 @@ interface Ctx {
   me: Person;
   familyId: string;
   people: Map<string, Person>; // current members only
+  groups: Groups;
   notices: Notice[];
 }
 
@@ -89,14 +94,15 @@ export async function act(who: Me, action: Action, onNotices?: (n: Notice[]) => 
     if (action.type === "markRead") await tx`select 1 from wishlist.families where id = ${who.familyId} for update`;
     else await tx`update wishlist.families set rev = rev + 1 where id = ${who.familyId}`;
 
-    const rows = await tx`select id, name, unit_id, is_organizer from wishlist.members
+    const rows = await tx`select id, name, is_organizer from wishlist.members
       where family_id = ${who.familyId} and archived_at is null`;
     const people = new Map<string, Person>(
-      rows.map((r) => [r.id, { id: r.id, name: r.name, unitId: r.unit_id, isOrganizer: r.is_organizer }]),
+      rows.map((r) => [r.id, { id: r.id, name: r.name, isOrganizer: r.is_organizer }]),
     );
     const me = people.get(who.id);
     if (!me) throw new UserError("You're no longer in this family.", 401);
-    await run({ tx, me, familyId: who.familyId, people, notices }, action);
+    const groups = groupsOf(await loadUnits(tx, who.familyId));
+    await run({ tx, me, familyId: who.familyId, people, groups, notices }, action);
     return loadState(tx, who);
   })) as State;
   // Only once it's really saved.
@@ -122,7 +128,7 @@ function checkPeople(ctx: Ctx, list: string[]) {
 
 async function findItem(ctx: Ctx, itemId: string): Promise<VisItem & { id: string; tooLate: boolean }> {
   const [i] = await ctx.tx`
-    select i.id, i.kind, i.audience, i.added_by, i.removed_by,
+    select i.id, i.kind, i.audience, i.unit_id, i.added_by, i.removed_by,
       case when i.withdrawn_at > now() - make_interval(days => ${RESTORE_DAYS}) then 'recently' when i.withdrawn_at is not null then 'long ago' end as withdrawn,
       (select coalesce(array_agg(member_id::text), '{}') from wishlist.item_recipients where item_id = i.id) as recipients,
       (select coalesce(array_agg(g.member_id::text), '{}') from wishlist.claim_givers g
@@ -130,14 +136,14 @@ async function findItem(ctx: Ctx, itemId: string): Promise<VisItem & { id: strin
     from wishlist.items i where i.id = ${itemId} and i.family_id = ${ctx.familyId}`;
   if (!i) throw NOT_FOUND();
   return {
-    id: i.id, kind: i.kind, audience: i.audience, addedBy: i.added_by,
+    id: i.id, kind: i.kind, audience: i.audience, unitId: i.unit_id, addedBy: i.added_by,
     withdrawn: i.withdrawn !== null, removedBy: i.removed_by, tooLate: i.withdrawn === "long ago", recipients: i.recipients, participants: i.participants,
   };
 }
 
 async function getItem(ctx: Ctx, itemId: string) {
   const item = await findItem(ctx, itemId);
-  if (!canSeeItem(ctx.me, item, (m) => ctx.people.get(m)?.unitId ?? null)) throw NOT_FOUND();
+  if (!canSeeItem(ctx.me, item, ctx.groups)) throw NOT_FOUND();
   return item;
 }
 
@@ -148,33 +154,47 @@ async function getClaim(ctx: Ctx, claimId: string) {
   const item = await getItem(ctx, c.item_id);
   // Same answer as "doesn't exist", so probing ids tells a recipient nothing.
   if (isRecipient(ctx.me, item)) throw NOT_FOUND();
-  const givers = await ctx.tx`select member_id, state from wishlist.claim_givers where claim_id = ${claimId}`;
+  const givers = await ctx.tx`select member_id, state, invited_by from wishlist.claim_givers where claim_id = ${claimId}`;
   const stateOf = (m: string): "in" | "invited" | undefined => givers.find((g) => g.member_id === m)?.state;
-  return { claim: c, item, givers, stateOf };
+  const putBy = (by: string) => givers.filter((g) => g.state === "in" && g.invited_by === by).map((g) => g.member_id as string);
+  /** The people giving it, or whoever put them down for it. */
+  const mustRun = () => {
+    if (stateOf(ctx.me.id) !== "in" && !putBy(ctx.me.id).length) throw new UserError("Only the people getting this can change it.", 403);
+  };
+  return { claim: c, item, givers, stateOf, putBy, mustRun };
 }
 
-function mustBeIn(state: string | undefined) {
-  if (state !== "in") throw new UserError("Only the people getting this can change it.", 403);
+/** Whoever was named, or just me. Quietly leaves out anyone the gift is for. */
+function giversFor(ctx: Ctx, from: string[] | undefined, recipients: string[]): string[] {
+  const givers = from ?? [ctx.me.id];
+  checkPeople(ctx, givers);
+  const left = givers.filter((m) => !recipients.includes(m));
+  if (!left.length) throw new UserError("Pick who's giving it.");
+  return left;
 }
 
-/** Me, plus the rest of my unit if asked, minus anyone the gift is for. */
-function giversFor(ctx: Ctx, withUnit: boolean, recipients: string[]): string[] {
-  const unit = withUnit && ctx.me.unitId ? [...ctx.people.values()].filter((p) => p.unitId === ctx.me.unitId).map((p) => p.id) : [];
-  return [...new Set([ctx.me.id, ...unit])].filter((m) => !recipients.includes(m));
-}
-
+/** Puts people down for a gift, and remembers it was me who did. */
 async function putIn(ctx: Ctx, claimId: string, members: string[]) {
   for (const m of members)
-    await ctx.tx`insert into wishlist.claim_givers (claim_id, member_id, state) values (${claimId}, ${m}, 'in')
-      on conflict (claim_id, member_id) do update set state = 'in'`;
+    await ctx.tx`insert into wishlist.claim_givers (claim_id, member_id, state, invited_by) values (${claimId}, ${m}, 'in', ${m === ctx.me.id ? null : ctx.me.id})
+      on conflict (claim_id, member_id) do update set state = 'in', invited_by = excluded.invited_by where wishlist.claim_givers.state = 'invited'`;
 }
 
-async function makeClaim(ctx: Ctx, item: { id: string; recipients: string[] }, c: { status: string; delivery: string; withUnit: boolean; optionIds?: string[]; amount?: number | null }) {
-  const boughtBy = c.status === "purchased" ? ctx.me.id : null;
+/** A household sorts it out at home. Anyone else should hear that they're giving something. */
+function tellPutDown(ctx: Ctx, members: string[], recipients: string[]) {
+  tell(ctx, members.filter((m) => !ctx.groups.together(m, ctx.me.id)), "You're down for a gift", `${ctx.me.name} put you down for a gift for ${names(ctx, recipients)}.`, pageFor(recipients));
+}
+
+async function makeClaim(ctx: Ctx, item: { id: string; recipients: string[] }, c: { status: string; delivery: string; from?: string[]; optionIds?: string[]; amount?: number | null }) {
+  const givers = giversFor(ctx, c.from, item.recipients);
+  const boughtBy = c.status === "purchased" || c.status === "given" ? payer(ctx, givers) : null;
   const [row] = await ctx.tx`insert into wishlist.claims (item_id, status, delivery, bought_by, option_ids, amount)
     values (${item.id}, ${c.status}, ${c.delivery}, ${boughtBy}, ${c.optionIds ?? []}, ${c.amount ?? null}) returning id`;
-  await putIn(ctx, row.id, giversFor(ctx, c.withUnit, item.recipients));
+  await putIn(ctx, row.id, givers);
+  return givers;
 }
+/** Me, unless I'm only writing it down for someone else. */
+const payer = (ctx: Ctx, givers: string[]) => (givers.includes(ctx.me.id) ? ctx.me.id : givers[0]);
 
 /** What's on offer here, and which of it other people have. */
 async function getOffer(ctx: Ctx, itemId: string, exceptClaim: string | null = null) {
@@ -251,14 +271,18 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (a.recipients.includes(me.id) && (a.kind === "idea" || a.claim)) throw new UserError("You can only add wishes for yourself, not surprises.");
       await checkUploads(tx, familyId, a.items.flatMap((i) => [i.image, ...i.options.map((o) => o.image)]));
       const audience = a.kind === "wish" ? "family" : a.audience;
+      const unitId = audience === "unit" ? a.unitId : null;
+      if (audience === "unit" && !ctx.groups.inUnit(unitId, me.id)) throw new UserError("Pick one of your own groups to share it with.");
+      // Counting someone in would show it to them.
+      const from = audience === "family" ? a.claim?.from : a.claim?.from?.filter((m) => m === me.id || ctx.groups.inUnit(unitId, m));
       for (const i of a.items) {
-        const [row] = await tx`insert into wishlist.items (family_id, kind, audience, title, url, price, image, looked_at, notes, favorite, added_by, is_card, pick)
-          values (${familyId}, ${a.kind}, ${audience}, ${i.title}, ${i.url}, ${i.price}, ${i.image ?? null}, ${lookedAt(i.image)}, ${i.notes}, ${i.favorite}, ${me.id}, ${i.isCard}, ${i.pick}) returning id`;
+        const [row] = await tx`insert into wishlist.items (family_id, kind, audience, unit_id, title, url, price, image, looked_at, notes, favorite, added_by, is_card, pick)
+          values (${familyId}, ${a.kind}, ${audience}, ${unitId}, ${i.title}, ${i.url}, ${i.price}, ${i.image ?? null}, ${lookedAt(i.image)}, ${i.notes}, ${i.favorite}, ${me.id}, ${i.isCard}, ${i.pick}) returning id`;
         if (!i.isCard) await saveOptions(ctx, row.id, i.options);
         for (const r of a.recipients) await tx`insert into wishlist.item_recipients (item_id, member_id) values (${row.id}, ${r})`;
-        // Counting my partner in would show it to them.
-        if (a.claim) await makeClaim(ctx, { id: row.id, recipients: a.recipients }, { ...a.claim, withUnit: a.claim.withUnit && audience !== "me" });
+        if (a.claim) await makeClaim(ctx, { id: row.id, recipients: a.recipients }, { ...a.claim, from });
       }
+      if (a.claim) tellPutDown(ctx, giversFor(ctx, from, a.recipients), a.recipients);
       return;
     }
     case "editItem": {
@@ -281,7 +305,11 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         return;
       }
       if (a.audience === "me" && item.audience !== "me" && item.addedBy !== me.id) throw new UserError(`Only ${ctx.people.get(item.addedBy)?.name ?? "whoever added it"} can make this one private.`);
-      if (a.audience && item.kind === "idea") await tx`update wishlist.items set audience = ${a.audience} where id = ${item.id}`;
+      if (a.audience && item.kind === "idea") {
+        const unitId = a.audience === "unit" ? a.unitId : null;
+        if (a.audience === "unit" && !(ctx.groups.inUnit(unitId, me.id) && ctx.groups.inUnit(unitId, item.addedBy))) throw new UserError(`Pick a group that ${item.addedBy === me.id ? "you're" : `you and ${ctx.people.get(item.addedBy)?.name ?? "whoever added it"} are both`} in.`);
+        await tx`update wishlist.items set audience = ${a.audience}, unit_id = ${unitId} where id = ${item.id}`;
+      }
       if (a.recipients) {
         checkPeople(ctx, a.recipients);
         if (a.recipients.length === 0) throw new UserError("Pick who it's for.");
@@ -296,10 +324,10 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "removeItem": {
       const item = await getItem(ctx, a.itemId);
       const mine = isRecipient(me, item);
-      const sameUnit = (m: string) => m === me.id || (me.unitId !== null && ctx.people.get(m)?.unitId === me.unitId);
-      if (!mine && !sameUnit(item.addedBy)) throw new UserError("Only whoever added this can remove it.", 403);
+      const ours = (m: string) => ctx.groups.together(m, me.id);
+      if (!mine && !ours(item.addedBy)) throw new UserError("Only whoever added this can remove it.", 403);
       if (item.withdrawn) return;
-      if (item.kind === "idea" && item.participants.some((p) => !sameUnit(p))) throw new UserError("Someone else is in on this one. Leave it instead, and it stays theirs.");
+      if (item.kind === "idea" && item.participants.some((p) => !ours(p))) throw new UserError("Someone else is in on this one. Leave it instead, and it stays theirs.");
       await tx`update wishlist.items set withdrawn_at = now(), removed_by = ${me.id} where id = ${item.id}`;
       // If someone is already getting it, they need to hear it came off the
       // list. The owner sees it vanish either way.
@@ -313,7 +341,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       const item = await findItem(ctx, a.itemId);
       if (!canRestore(me, item)) {
         // Someone else may have beaten them to it.
-        if (!item.withdrawn && canSeeItem(me, item, (m) => ctx.people.get(m)?.unitId ?? null)) return;
+        if (!item.withdrawn && canSeeItem(me, item, ctx.groups)) return;
         throw NOT_FOUND();
       }
       if (item.tooLate) throw NOT_FOUND();
@@ -327,20 +355,22 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (isRecipient(me, item)) throw new UserError("This one's for you. Someone else has to get it.", 403);
       const existing = await tx`select g.member_id, g.state from wishlist.claims c
         join wishlist.claim_givers g on g.claim_id = c.id where c.item_id = ${item.id}`;
-      if (existing.some((g) => g.member_id === me.id && g.state === "in")) throw new UserError("You're already down for this one.");
+      const givers = giversFor(ctx, a.from, item.recipients);
+      const already = givers.find((m) => existing.some((g) => g.member_id === m && g.state === "in"));
+      if (already) throw new UserError(`${already === me.id ? "You're" : `${ctx.people.get(already)!.name} is`} already down for this one.`);
       const offer = await getOffer(ctx, item.id);
       checkPicked(offer, a.optionIds);
       if (a.status !== "thinking" && !a.alongside) checkFree(ctx, offer, a.optionIds);
       await makeClaim(ctx, item, { ...a, amount: offer.isCard ? a.amount : null });
+      tellPutDown(ctx, givers, item.recipients);
       return;
     }
     case "editClaim": {
-      const { claim, item, stateOf } = await getClaim(ctx, a.claimId);
-      const mineToSettle = claim.bought_by !== null && ctx.people.has(claim.bought_by) &&
-        (claim.bought_by === me.id || (me.unitId !== null && ctx.people.get(claim.bought_by)!.unitId === me.unitId));
+      const { claim, item, givers, stateOf, mustRun } = await getClaim(ctx, a.claimId);
+      const mineToSettle = claim.bought_by !== null && ctx.groups.together(claim.bought_by, me.id);
       // Whoever paid can tick "paid back" even after the gift is someone else's.
       const onlySettling = Object.entries(a).every(([k, v]) => v === undefined || ["type", "claimId", "settled"].includes(k));
-      if (!(onlySettling && mineToSettle)) mustBeIn(stateOf(me.id));
+      if (!(onlySettling && mineToSettle)) mustRun();
 
       const next = {
         status: a.status ?? claim.status,
@@ -369,7 +399,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (next.boughtBy !== claim.bought_by) next.settled = false;
       if (a.inStore && next.status !== "purchased") next.status = "purchased"; // the store only stocks real things
       if (a.inStore) next.open = false;
-      if (next.status === "purchased" || next.status === "given") next.boughtBy ??= me.id;
+      if (next.status === "purchased" || next.status === "given") next.boughtBy ??= payer(ctx, givers.filter((g) => g.state === "in").map((g) => g.member_id));
       else Object.assign(next, { boughtBy: null, settled: false, store: false });
       if (next.status === "given") next.store = false;
       await tx`update wishlist.claims set status = ${next.status}, delivery = ${next.delivery}, open_to_join = ${next.open},
@@ -378,27 +408,27 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (next.store && !claim.in_store) {
         const shoppers = [...ctx.people.keys()].filter((p) => !item.recipients.includes(p) && stateOf(p) !== "in");
         // A private idea in the store is still only for those who can see it.
-        const inOnIt = shoppers.filter((p) => canSeeItem(ctx.people.get(p)!, item, (m) => ctx.people.get(m)?.unitId ?? null));
+        const inOnIt = shoppers.filter((p) => canSeeItem(ctx.people.get(p)!, item, ctx.groups));
         tell(ctx, inOnIt, "New in the store", `${me.name} put out a gift for ${names(ctx, item.recipients)}.`, "/store");
       }
       return;
     }
     case "invite": {
-      const { claim, item, stateOf } = await getClaim(ctx, a.claimId);
-      mustBeIn(stateOf(me.id));
+      const { claim, item, stateOf, mustRun } = await getClaim(ctx, a.claimId);
+      mustRun();
       checkPeople(ctx, [a.memberId]);
       const them = ctx.people.get(a.memberId)!;
       if (item.recipients.includes(them.id)) throw new UserError(`This is for ${them.name}!`);
-      // Your own unit doesn't need asking.
-      const state = me.unitId !== null && them.unitId === me.unitId ? "in" : "invited";
+      // Your own household doesn't need asking.
+      const state = ctx.groups.together(them.id, me.id) ? "in" : "invited";
       await tx`insert into wishlist.claim_givers (claim_id, member_id, state, invited_by)
         values (${claim.id}, ${them.id}, ${state}, ${me.id}) on conflict do nothing`;
       if (state === "invited" && !stateOf(them.id)) tell(ctx, [them.id], "Go in together?", `${me.name} asked if you'd go in on a gift for ${names(ctx, item.recipients)}.`, "/");
       return;
     }
     case "uninvite": {
-      const { claim, stateOf } = await getClaim(ctx, a.claimId);
-      mustBeIn(stateOf(me.id));
+      const { claim, mustRun } = await getClaim(ctx, a.claimId);
+      mustRun();
       await tx`delete from wishlist.claim_givers where claim_id = ${claim.id} and member_id = ${a.memberId} and state = 'invited'`;
       return;
     }
@@ -413,29 +443,38 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "joinClaim": {
       const { claim, item, givers } = await getClaim(ctx, a.claimId);
       if (!claim.open_to_join) throw new UserError("They're not looking for anyone else right now. Send them a message?");
-      await putIn(ctx, claim.id, giversFor(ctx, a.withUnit, item.recipients));
-      tell(ctx, givers.filter((g) => g.state === "in").map((g) => g.member_id), `${me.name} is in`, `About your gift for ${names(ctx, item.recipients)}.`, pageFor(item.recipients));
+      const joining = giversFor(ctx, a.from && [me.id, ...a.from], item.recipients);
+      const were = givers.filter((g) => g.state === "in").map((g) => g.member_id as string);
+      await putIn(ctx, claim.id, joining);
+      tell(ctx, were, `${me.name} is in`, `About your gift for ${names(ctx, item.recipients)}.`, pageFor(item.recipients));
+      tellPutDown(ctx, joining.filter((m) => !were.includes(m)), item.recipients);
       return;
     }
     case "leaveClaim": {
-      const { claim, item, givers, stateOf } = await getClaim(ctx, a.claimId);
-      mustBeIn(stateOf(me.id));
-      const leaving = giversFor(ctx, a.withUnit, item.recipients);
+      const { claim, givers, stateOf, putBy, mustRun } = await getClaim(ctx, a.claimId);
+      mustRun();
+      const leaving = a.memberIds ?? [me.id];
+      const stuck = leaving.find((m) => stateOf(m) === "in" && !ctx.groups.together(m, me.id) && !putBy(me.id).includes(m));
+      if (stuck) throw new UserError(`Only ${ctx.people.get(stuck)?.name ?? "they"} can take themselves off this.`, 403);
       const staying = givers.filter((g) => g.state === "in" && !leaving.includes(g.member_id));
       if (staying.length === 0) {
         await tx`delete from wishlist.claims where id = ${claim.id}`;
         return;
       }
       for (const m of leaving) await tx`delete from wishlist.claim_givers where claim_id = ${claim.id} and member_id = ${m}`;
+      // Bowing out means it's theirs to run now.
+      if (leaving.includes(me.id)) await tx`update wishlist.claim_givers set invited_by = null where claim_id = ${claim.id} and state = 'in' and invited_by = ${me.id}`;
       return;
     }
     case "takeFromStore": {
       const { claim, item, givers } = await getClaim(ctx, a.claimId);
       if (!claim.in_store) throw new UserError("Too late, that's no longer in the store.", 409);
+      const takers = giversFor(ctx, a.from && [me.id, ...a.from], item.recipients);
       await tx`delete from wishlist.claim_givers where claim_id = ${claim.id}`;
-      await putIn(ctx, claim.id, giversFor(ctx, a.withUnit, item.recipients));
+      await putIn(ctx, claim.id, takers);
       await tx`update wishlist.claims set in_store = false, settled = false, open_to_join = false where id = ${claim.id}`;
       tell(ctx, givers.map((g) => g.member_id), "Sold!", `${me.name} took your gift for ${names(ctx, item.recipients)} from the store.`, "/store");
+      tellPutDown(ctx, takers.filter((m) => !givers.some((g) => g.member_id === m)), item.recipients);
       return;
     }
 
@@ -485,8 +524,9 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       mustOrganize(me);
       checkPeople(ctx, [a.memberId]);
       if (a.memberId === me.id) throw new UserError("You're the organizer, so you can't remove yourself.");
-      await tx`update wishlist.members set archived_at = now(), unit_id = null, address = '', about = '', home_from = null, pin_hash = null where id = ${a.memberId}`;
+      await tx`update wishlist.members set archived_at = now(), address = '', about = '', home_from = null, pin_hash = null where id = ${a.memberId}`;
       await tx`delete from wishlist.sessions where member_id = ${a.memberId}`;
+      await tx`delete from wishlist.unit_members where member_id = ${a.memberId}`;
       await tidyUnits(ctx);
       return;
     case "setPin":
@@ -499,26 +539,28 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       return;
     case "saveUnit": {
       checkPeople(ctx, a.memberIds);
-      // A unit shares its private ideas, so you can't just add yourself to one.
-      if (!me.isOrganizer) {
-        if (a.unitId ? me.unitId !== a.unitId : !a.memberIds.includes(me.id)) throw new UserError("Only the organizer can set up other people's units.", 403);
+      // A group shares its private ideas, so you can't just add yourself to one.
+      if (!me.isOrganizer && !(a.unitId ? ctx.groups.inUnit(a.unitId, me.id) : a.memberIds.includes(me.id))) throw new UserError("Only the organizer can set up other people's groups.", 403);
+      if (a.household) {
+        // Two would leave no telling whose money it is, or who gets shared gifts.
+        const taken = (await loadUnits(tx, familyId)).filter((u) => u.household && u.id !== a.unitId).flatMap((u) => u.memberIds);
+        const elsewhere = a.memberIds.find((m) => taken.includes(m));
+        if (elsewhere) throw new UserError(`${ctx.people.get(elsewhere)!.name} is already in another household.`);
       }
-      const elsewhere = a.memberIds.map((m) => ctx.people.get(m)!).find((p) => p.unitId !== null && p.unitId !== a.unitId);
-      if (elsewhere) throw new UserError(`${elsewhere.name} is already in another unit.`);
       let unitId = a.unitId;
       if (unitId) {
-        const done = await tx`update wishlist.units set name = ${a.name} where id = ${unitId} and family_id = ${familyId}`;
+        const done = await tx`update wishlist.units set name = ${a.name}, household = ${a.household} where id = ${unitId} and family_id = ${familyId}`;
         if (done.count === 0) throw NOT_FOUND();
-        await tx`update wishlist.members set unit_id = null where unit_id = ${unitId}`;
+        await tx`delete from wishlist.unit_members where unit_id = ${unitId}`;
       } else {
-        const [u] = await tx`insert into wishlist.units (family_id, name) values (${familyId}, ${a.name}) returning id`;
+        const [u] = await tx`insert into wishlist.units (family_id, name, household) values (${familyId}, ${a.name}, ${a.household}) returning id`;
         unitId = u.id as string;
       }
-      for (const m of a.memberIds) await tx`update wishlist.members set unit_id = ${unitId} where id = ${m}`;
+      for (const m of a.memberIds) await tx`insert into wishlist.unit_members (unit_id, member_id) values (${unitId}, ${m})`;
       return;
     }
     case "removeUnit":
-      if (!me.isOrganizer && me.unitId !== a.unitId) throw new UserError("Only the organizer can change other people's units.", 403);
+      if (!me.isOrganizer && !ctx.groups.inUnit(a.unitId, me.id)) throw new UserError("Only the organizer can change other people's groups.", 403);
       await tx`delete from wishlist.units where id = ${a.unitId} and family_id = ${familyId}`;
       return;
     case "renameFamily":
@@ -538,7 +580,7 @@ function mustOrganize(me: Person) {
 
 async function tidyUnits(ctx: Ctx) {
   await ctx.tx`delete from wishlist.units u where family_id = ${ctx.familyId}
-    and (select count(*) from wishlist.members m where m.unit_id = u.id) < 2`;
+    and (select count(*) from wishlist.unit_members m where m.unit_id = u.id) < 2`;
 }
 
 async function setRead(ctx: Ctx, roomId: string, lastId: number) {
