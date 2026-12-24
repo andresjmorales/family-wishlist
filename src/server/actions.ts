@@ -47,7 +47,7 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("restoreItem"), itemId: id }),
 
   z.object({ type: z.literal("claim"), itemId: id, status, delivery: delivery.default("wrap"), from, eventId: eventId.default(null), alongside: z.boolean().default(false), optionIds: optionIds.default([]), amount: amount.default(null) }),
-  z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), settled: z.boolean().optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional(), eventId: eventId.optional() }),
+  z.object({ type: z.literal("editClaim"), claimId: id, status: status.optional(), delivery: delivery.optional(), openToJoin: z.boolean().optional(), inStore: z.boolean().optional(), boughtBy: id.optional(), paid: price.optional(), note: text(500).optional(), optionIds: optionIds.optional(), amount: amount.optional(), eventId: eventId.optional() }),
   z.object({ type: z.literal("invite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("uninvite"), claimId: id, memberId: id }),
   z.object({ type: z.literal("answerInvite"), claimId: id, yes: z.boolean() }),
@@ -55,6 +55,7 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("leaveClaim"), claimId: id, memberIds: ids.optional() }),
   z.object({ type: z.literal("takeFromStore"), claimId: id, from, eventId: eventId.optional() }),
   z.object({ type: z.literal("notGiven"), claimId: id }),
+  z.object({ type: z.literal("settleUp"), claimIds: z.array(id).min(1).max(500), withId: id, on: z.boolean() }),
 
   z.object({ type: z.literal("say"), kind: z.enum(["sans", "dm"]), memberIds: ids, body: text(4000).min(1), itemId: id.nullable().default(null) }),
   z.object({ type: z.literal("markRead"), kind: z.enum(["sans", "dm"]), memberIds: ids, lastId: z.number().int() }),
@@ -394,12 +395,12 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     }
     case "editClaim": {
       const { claim, item, givers, stateOf, mustRun } = await getClaim(ctx, a.claimId, true);
-      const mineToSettle = claim.bought_by !== null && ctx.groups.together(claim.bought_by, me.id);
-      // Whoever paid can tick "paid back" even after the gift is someone else's.
-      const onlySettling = Object.entries(a).every(([k, v]) => v === undefined || ["type", "claimId", "settled"].includes(k));
-      if (!(onlySettling && mineToSettle)) mustRun();
+      const iPaid = claim.bought_by !== null && ctx.groups.together(claim.bought_by, me.id);
+      // Whoever paid can say what it came to, even after the gift is someone else's.
+      const onlyPrice = Object.entries(a).every(([k, v]) => v === undefined || ["type", "claimId", "paid"].includes(k));
+      if (!(onlyPrice && iPaid)) mustRun();
       // After the event, all that's left is sending it and paying for it.
-      if (item.closed && (Object.entries(a).some(([k, v]) => v !== undefined && !["type", "claimId", "settled", "status", "note"].includes(k)) || (a.status && a.status !== "given"))) throw new UserError("That event is over.");
+      if (item.closed && (Object.entries(a).some(([k, v]) => v !== undefined && !["type", "claimId", "boughtBy", "paid", "status", "note"].includes(k)) || (a.status && a.status !== "given"))) throw new UserError("That event is over.");
       if (a.eventId !== undefined) await checkEvent(ctx, a.eventId, item.recipients);
 
       const next = {
@@ -408,7 +409,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
         open: a.openToJoin ?? claim.open_to_join,
         store: a.inStore ?? claim.in_store,
         boughtBy: a.boughtBy ?? claim.bought_by,
-        settled: a.settled ?? claim.settled,
+        paid: a.paid === undefined ? claim.paid : a.paid,
         note: a.note ?? claim.note,
         optionIds: a.optionIds ?? (claim.option_ids as string[]),
         amount: a.amount === undefined ? claim.amount : a.amount,
@@ -425,15 +426,17 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       if (a.boughtBy) {
         checkPeople(ctx, [a.boughtBy]);
         if (item.recipients.includes(a.boughtBy)) throw new UserError("They can't have bought their own gift.");
+        if (!a.status && (claim.status === "thinking" || claim.status === "committed")) next.status = "purchased";
       }
-      if (next.boughtBy !== claim.bought_by) next.settled = false;
       if (a.inStore && next.status !== "purchased") next.status = "purchased"; // the store only stocks real things
       if (a.inStore) next.open = false;
       if (next.status === "purchased" || next.status === "given") next.boughtBy ??= payer(ctx, givers.filter((g) => g.state === "in").map((g) => g.member_id));
-      else Object.assign(next, { boughtBy: null, settled: false, store: false });
+      else Object.assign(next, { boughtBy: null, paid: null, store: false });
       if (next.status === "given") next.store = false;
+      // It's owed to someone else now.
+      if (next.boughtBy !== claim.bought_by) await tx`update wishlist.claim_givers set settled = false where claim_id = ${claim.id}`;
       await tx`update wishlist.claims set status = ${next.status}, delivery = ${next.delivery}, open_to_join = ${next.open},
-        in_store = ${next.store}, bought_by = ${next.boughtBy}, settled = ${next.settled}, note = ${next.note},
+        in_store = ${next.store}, bought_by = ${next.boughtBy}, paid = ${next.paid}, note = ${next.note},
         option_ids = ${next.optionIds}, amount = ${next.amount}, event_id = ${a.eventId === undefined ? claim.event_id : a.eventId} where id = ${claim.id}`;
       if (next.store && !claim.in_store) {
         const shoppers = [...ctx.people.keys()].filter((p) => !item.recipients.includes(p) && stateOf(p) !== "in");
@@ -503,9 +506,28 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       const takers = giversFor(ctx, a.from && [me.id, ...a.from], item.recipients);
       await tx`delete from wishlist.claim_givers where claim_id = ${claim.id}`;
       await putIn(ctx, claim.id, takers);
-      await tx`update wishlist.claims set in_store = false, settled = false, open_to_join = false, event_id = ${a.eventId === undefined ? claim.event_id : a.eventId} where id = ${claim.id}`;
+      await tx`update wishlist.claims set in_store = false, open_to_join = false, event_id = ${a.eventId === undefined ? claim.event_id : a.eventId} where id = ${claim.id}`;
       tell(ctx, givers.map((g) => g.member_id), "Sold!", `${me.name} took your gift for ${names(ctx, item.recipients)} from the store.`, "/store");
       tellPutDown(ctx, takers.filter((m) => !givers.some((g) => g.member_id === m)), item.recipients);
+      return;
+    }
+
+    case "settleUp": {
+      // Both ways at once: what they owe us, and what we owe them. Only for gifts I can see,
+      // so a surprise for me that my household went in on stays theirs to settle.
+      checkPeople(ctx, [a.withId]);
+      if (ctx.groups.together(a.withId, me.id)) throw new UserError("You share what you spend, so there's nothing to settle.");
+      const heard = new Set<string>();
+      for (const claimId of new Set(a.claimIds)) {
+        const { claim, givers } = await getClaim(ctx, claimId, true);
+        if (!claim.bought_by || claim.in_store) throw new UserError("Nobody's down as paying for one of those any more. Have another look.", 409);
+        const owing = ctx.groups.together(claim.bought_by, me.id) ? a.withId : ctx.groups.together(claim.bought_by, a.withId) ? me.id : null;
+        const side = owing ? givers.filter((g) => g.state === "in" && ctx.groups.together(g.member_id, owing)).map((g) => g.member_id as string) : [];
+        if (!side.length) throw NOT_FOUND();
+        await tx`update wishlist.claim_givers set settled = ${a.on} where claim_id = ${claim.id} and member_id = any(${side}::uuid[])`;
+        for (const m of [...side, claim.bought_by as string]) if (ctx.groups.together(m, a.withId)) heard.add(m);
+      }
+      if (a.on) tell(ctx, [...heard], "Settled up", `${me.name} marked what's between you as settled.`, "/settle");
       return;
     }
 

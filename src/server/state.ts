@@ -102,7 +102,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       openToJoin: c.open_to_join,
       inStore: c.in_store,
       boughtBy: c.bought_by,
-      settled: c.settled,
+      paid: c.paid === null ? null : Number(c.paid),
       note: c.note,
       optionIds: c.option_ids,
       amount: c.amount === null ? null : Number(c.amount),
@@ -110,7 +110,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
       createdAt: c.created_at.toISOString(),
       givers: giverRows
         .filter((g) => g.claim_id === c.id)
-        .map((g) => ({ memberId: g.member_id, state: g.state, invitedBy: g.invited_by })),
+        .map((g) => ({ memberId: g.member_id, state: g.state, invitedBy: g.invited_by, settled: g.settled })),
     };
     claimsByItem.set(c.item_id, [...(claimsByItem.get(c.item_id) ?? []), claim]);
   }

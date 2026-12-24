@@ -1,19 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { eventFor, label, myGroups, usualWay, waysToGive, type From } from "@/lib/people";
+import { eventFor, label, myGroups, parsePrice, usualWay, waysToGive, type From } from "@/lib/people";
 import { parseList, richTextToLines, settle, type ParsedEntry, type ParsedItem, type ParsedLine, type Under } from "@/lib/parse-list";
 import type { Delivery, Item, Option, Status } from "@/lib/types";
 import { Dialog, HowGiven, Linked, Picture, PickPeople, Tucked, useEventsFor } from "./bits";
 import { call, useFamily } from "./family";
 import { isUpload, pictureIn, shrink } from "@/lib/shrink";
-
-export function parsePrice(raw: string): number | null | undefined {
-  const t = raw.replace(/[$,\s]/g, "");
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : undefined;
-}
 
 /** People often leave off the https://. */
 function fixUrl(raw: string): string {

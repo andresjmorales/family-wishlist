@@ -207,6 +207,8 @@ input.amount { width: 8.5rem; min-height: 2.1rem; padding: 0.2rem 0.6rem; font-s
 .plan-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 1rem; align-items: center; padding: 0.65rem 0; border-top: 1px solid var(--line); }
 .plan-row:first-child { border-top: 0; }
 .plan-row select { width: auto; min-height: 2.1rem; padding: 0.2rem 0.5rem; font-size: 0.9rem; }
+input.price { width: 6.5rem; min-height: 2.1rem; padding: 0.2rem 0.5rem; }
+.amount { font-weight: 600; font-variant-numeric: tabular-nums; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.9rem; padding: 1rem 1.1rem; }
 
 /* Conversations */

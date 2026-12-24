@@ -77,11 +77,91 @@ export function giftName(i: Pick<Item, "title" | "isCard"> & { options?: Option[
 }
 /** What this giver is spending, as far as anyone knows. */
 export function cost(i: Item, c: Claim): number | null {
+  if (c.paid !== null) return c.paid;
   if (i.isCard) return c.amount ?? i.price;
   const prices = i.options.filter((o) => c.optionIds.includes(o.id)).map((o) => o.price);
   return prices.length && prices.every((p) => p !== null) ? prices.reduce((a, b) => a! + b!, 0) : i.price;
 }
+
+export interface Row { item: Item; claim: Claim }
+/** What's owed for one gift, between the two sides: whoever paid, and one other person or household giving it. */
+export interface Debt extends Row {
+  ours: boolean; // we paid, so it's owed to us
+  share: number | null; // null: nobody knows what it cost
+}
+export interface Balance {
+  ids: string[]; // them
+  net: number; // above zero: they owe us
+  lines: Debt[];
+  settled: Debt[];
+}
+
+/** A household shares its money. */
+const purse = (s: State, id: string) => householdOf(s, id)?.id ?? id;
+const cents = (n: number) => Math.round(n * 100) / 100;
+/** Gifts that more than one household is paying for, as far as the viewer can see. */
+function shared(s: State): Row[] {
+  return [...s.items, ...s.history].flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim })))
+    .filter(({ claim }) => isFirm(claim) && !claim.inStore && new Set([...giversIn(claim), ...(claim.boughtBy ? [claim.boughtBy] : [])].map((m) => purse(s, m))).size > 1);
+}
+/** Whoever has to pay the buyer back for this one. */
+const debtors = (s: State, c: Claim) => c.givers.filter((g) => g.state === "in" && c.boughtBy && purse(s, g.memberId) !== purse(s, c.boughtBy));
+
+/** Where we stand with everyone else. Only ever adds up gifts the viewer can see, and never passes a debt
+    on through a third person: that could give away a gift that's for them. */
+export function balances(s: State): Balance[] {
+  const ours = purse(s, s.me);
+  const all = new Map<string, Balance>();
+  for (const { item, claim } of shared(s).filter((r) => r.claim.boughtBy)) {
+    const weBought = purse(s, claim.boughtBy!) === ours;
+    const owing = debtors(s, claim);
+    for (const them of new Set(weBought ? owing.map((g) => purse(s, g.memberId)) : [purse(s, claim.boughtBy!)])) {
+      const side = owing.filter((g) => purse(s, g.memberId) === (weBought ? them : ours));
+      if (!side.length) continue;
+      const full = cost(item, claim);
+      const line = { item, claim, ours: weBought, share: full === null ? null : cents((full * side.length) / giversIn(claim).length) };
+      const someone = weBought ? side[0].memberId : claim.boughtBy!;
+      const b = all.get(them) ?? { ids: householdOf(s, someone)?.memberIds ?? [someone], net: 0, lines: [], settled: [] };
+      all.set(them, b);
+      if (side.every((g) => g.settled)) b.settled.push(line);
+      else {
+        b.lines.push(line);
+        b.net = cents(b.net + (weBought ? 1 : -1) * (line.share ?? 0));
+      }
+    }
+  }
+  return [...all.values()];
+}
+
+/** Gifts still being settled, by who's giving them, with what each person has paid. */
+export function paidTogether(s: State) {
+  const groups = new Map<string, { givers: string[]; rows: Row[]; total: number; paid: { id: string; total: number }[] }>();
+  for (const r of shared(s)) {
+    const { boughtBy } = r.claim;
+    const givers = giversIn(r.claim).sort();
+    if (!boughtBy || ![...givers, boughtBy].some((m) => us(s).includes(m)) || debtors(s, r.claim).every((g) => g.settled)) continue;
+    const g = groups.get(givers.join()) ?? { givers, rows: [], total: 0, paid: [] };
+    groups.set(givers.join(), g);
+    const full = cost(r.item, r.claim) ?? 0;
+    g.rows.push(r);
+    g.total = cents(g.total + full);
+    const p = g.paid.find((x) => x.id === boughtBy);
+    if (p) p.total = cents(p.total + full);
+    else g.paid.push({ id: boughtBy, total: full });
+  }
+  return [...groups.values()].map((g) => ({ ...g, paid: g.paid.sort((a, b) => b.total - a.total) }));
+}
+/** Claimed together, with nobody down as the buyer. */
+export const unpaid = (s: State): Row[] => shared(s).filter(({ claim }) => !claim.boughtBy && canRun(s, claim));
+
 export const mine = (c: Claim, ids: string[]) => giversIn(c).some((g) => ids.includes(g));
+
+export function parsePrice(raw: string): number | null | undefined {
+  const t = raw.replace(/[$,\s]/g, "");
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : undefined;
+}
 
 export const money = (n: number) =>
   n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(n) ? 0 : 2 });

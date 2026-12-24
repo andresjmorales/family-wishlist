@@ -44,6 +44,12 @@ const events = (await as("Olive", { type: "saveEvent", eventId: null, name: "Hol
 await as("Olive", { type: "saveEvent", eventId: null, name: "Theo's birthday", day: days(40), everyone: false, memberIds: [id.Theo] });
 const eventId = events[0].id;
 
+// Something to settle up.
+await add("Dad", ["Dad"], "wish", [{ title: "Bird feeder", price: 40 }, { title: "Camp stove", price: 75 }]);
+const sibs = ["Olive", "Juno", "Theo"];
+await as("Olive", { type: "editClaim", claimId: await claim("Olive", "Bird feeder", "purchased", sibs), paid: 46.5 });
+await claim("Juno", "Camp stove", "purchased", sibs);
+
 const soon = new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 10);
 const details = [
   ["Theo", "12 Example Street\nApt 3\nSpringfield, 00000", soon, "Shirts M, shoes 10. No wool."],

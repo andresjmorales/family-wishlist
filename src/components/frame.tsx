@@ -40,6 +40,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
               {!!n.count && (n.soft ? <span className="chip" style={{ marginLeft: "auto" }}>{n.count}</span> : <span className="count">{n.count}</span>)}
             </Link>
           ))}
+          <Link href="/settle" className="navlink" aria-current={here("/settle")}>Settle up</Link>
           {me.isOrganizer && <Link href="/settings" className="navlink" aria-current={here("/settings")}>Settings</Link>}
         </div>
         <div>
@@ -108,6 +109,7 @@ function Badge({ me }: { me: Member }) {
         <Link href={forPath([me.id])} className="navlink" onClick={close}>Your wishlist</Link>
         <button className="navlink" onClick={() => { close(); setForm("details"); }}>Your details</button>
         <button className="navlink" onClick={() => { close(); setForm("pin"); }}>Your PIN</button>
+        <Link href="/settle" className="navlink" onClick={close}>Settle up</Link>
         {me.isOrganizer && <Link href="/settings" className="navlink" onClick={close}>Family settings</Link>}
         <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
         <button className="navlink" onClick={signOut}>Sign out of {s.family.name}</button>

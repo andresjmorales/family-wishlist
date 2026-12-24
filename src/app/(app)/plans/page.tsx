@@ -5,10 +5,8 @@ import { useState } from "react";
 import { DeliveryChip, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle, STATUS, StatusChip } from "@/components/gift";
-import { byId, canRun, cost, current, forPath, giftName, giversIn, inEvent, holdDelivery, isFirm, householdOf, label, money, myGroups, shortDate } from "@/lib/people";
-import type { Claim, Item, Status } from "@/lib/types";
-
-type Row = { item: Item; claim: Claim };
+import { balances, byId, canRun, cost, current, forPath, giftName, giversIn, inEvent, holdDelivery, isFirm, householdOf, label, money, myGroups, shortDate, type Row } from "@/lib/people";
+import type { Item, Status } from "@/lib/types";
 
 export default function Plans() {
   const { s, act, busy, event } = useFamily();
@@ -42,6 +40,7 @@ export default function Plans() {
   const ahead = toShip.filter((r) => r.claim.delivery === "ship");
   // The event may be over by the time these go out.
   const owed: Row[] = s.history.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim }))).filter((r) => r.claim.delivery !== "wrap" && r.claim.status !== "given" && giversIn(r.claim).includes(s.me));
+  const owing = balances(s).some((b) => b.lines.length > 0);
   const after = toShip.filter((r) => r.claim.delivery === "printout");
 
   return (
@@ -121,6 +120,7 @@ export default function Plans() {
           <ToShip rows={owed} done />
         </section>
       )}
+      {owing && <div className="nudge spread"><p className="grow">Some of these are split with other people.</p><Link className="btn" href="/settle">Settle up</Link></div>}
       <Past />
     </div>
   );
