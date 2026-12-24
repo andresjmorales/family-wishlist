@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { label, us } from "@/lib/people";
+import { eventFor, label, myGroups, usualWay, waysToGive, type From } from "@/lib/people";
 import { parseList, richTextToLines, settle, type ParsedEntry, type ParsedItem, type ParsedLine, type Under } from "@/lib/parse-list";
 import type { Delivery, Item, Option, Status } from "@/lib/types";
-import { Dialog, HowGiven, Linked, Picture, PickPeople } from "./bits";
+import { Dialog, HowGiven, Linked, Picture, PickPeople, Tucked, useEventsFor } from "./bits";
 import { call, useFamily } from "./family";
 import { isUpload, pictureIn, shrink } from "@/lib/shrink";
 
@@ -25,14 +25,16 @@ interface Found { title: string | null; price: number | null; image: string | nu
 const lookUp = (url: string) => call<Found>("/api/link", { url }).catch((): Found => ({ title: null, price: null, image: null }));
 
 export function ItemForm({ recipients: initial, item, onClose }: { recipients: string[]; item?: Item; onClose: () => void }) {
-  const { s, act, busy, say } = useFamily();
+  const { s, act, busy, say, event } = useFamily();
+  const [eventPick, setEvent] = useState<string | null>(null);
   const forMe = initial.includes(s.me);
-  const myUnit = us(s);
   const [recipients, setRecipients] = useState(initial);
   // They got here from someone's page, so it's only a question if they want it to be.
   const [picking, setPicking] = useState(false);
   const [kind, setKind] = useState<"wish" | "idea">(item?.kind ?? (forMe ? "wish" : "idea"));
-  const [audiencePick, setAudience] = useState(item?.audience ?? "family");
+  // A group by its id, or everyone, or only me.
+  const wasAudience: string = item?.audience === "unit" ? item.unitId ?? "me" : item?.audience ?? "family";
+  const [audiencePick, setAudience] = useState(wasAudience);
   const [title, setTitle] = useState(item?.title ?? "");
   const [url, setUrl] = useState(item?.url ?? "");
   const [price, setPrice] = useState(item?.price?.toString() ?? "");
@@ -47,11 +49,26 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [favorite, setFavorite] = useState(item?.favorite ?? false);
   const [status, setStatus] = useState<Status | "">("committed");
-  const [withUnit, setWithUnit] = useState(true);
+  const [fromPick, setFrom] = useState<From | null>(null);
+  const [namedNow, setNamed] = useState<string[]>([]);
   const [delivery, setDelivery] = useState<Delivery>("wrap");
-  const givingUnit = myUnit.filter((m) => !recipients.includes(m));
-  // With nobody else in the household to share it with, "just us" is "just me".
-  const audience = audiencePick === "unit" && givingUnit.length < 2 ? "me" : audiencePick;
+  const ways = waysToGive(s, recipients);
+  const events = useEventsFor(recipients);
+  const eventId = events.some((e) => e.id === eventPick) ? eventPick : eventFor(s, recipients, event);
+  const adder = item?.addedBy ?? s.me;
+  const sharable = ways.filter((w) => myGroups(s).some((u) => u.id === w.id && u.memberIds.includes(adder)));
+  const now = item?.audience === "unit" ? s.units.find((u) => u.id === item.unitId) : undefined;
+  // Someone asked to go in on it can see it without being in that group.
+  if (now && !sharable.some((w) => w.id === now.id)) sharable.push({ id: now.id, ids: now.memberIds.filter((m) => !recipients.includes(m)) });
+  // With nobody else in the group to share it with, "just us" is "just me".
+  const audience = audiencePick === "family" || sharable.some((w) => w.id === audiencePick && w.ids.length > 1) ? audiencePick : "me";
+  const setShared = (to: string) => { setAudience(to); setFrom(null); };
+  // Only people who can see it can be giving it.
+  const givingWays = audience === "family" ? ways : ways.filter((w) => w.id === audience);
+  const from: From = fromPick === "others" && audience === "family" ? "others" : givingWays.find((w) => w.id === fromPick)?.id ?? (fromPick === "me" ? "me" : audience === "family" ? usualWay(s, ways) : givingWays[0]?.id ?? "me");
+  const named = namedNow.filter((m) => !recipients.includes(m));
+  const givers = from === "others" ? named : givingWays.find((w) => w.id === from)?.ids ?? [s.me];
+  const claiming = kind === "idea" && !item && !!status;
   const them = recipients.length ? label(s, recipients) : "them";
 
   // Fills in blanks only; never overwrites what someone typed.
@@ -73,6 +90,7 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
     e.preventDefault();
     const amount = parsePrice(price);
     if (amount === undefined) return say("That price doesn't look like a number.");
+    if (claiming && !givers.length) return say("Pick who's giving it.");
     const link = fixUrl(url);
     // The old picture doesn't belong to a new link.
     const stale = !!item?.image && image === item.image && !isUpload(image) && link !== (item.url ?? "");
@@ -86,11 +104,14 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
       return { ...(o.id ? { id: o.id } : {}), title: o.title, url: to, price: parsePrice(o.priceText) ?? null, image: untouched ? undefined : o.image };
     });
     const fields = { isCard, pick, options: list, title, url: link, price: amount, image: stale ? undefined : image, notes, favorite };
+    const shared = audience === "family" || audience === "me" ? { audience, unitId: null } as const : { audience: "unit", unitId: audience } as const;
+    // Left alone, it stays as it is, even if I couldn't have picked it.
+    const moved = audiencePick !== wasAudience;
     const ok = item
-      ? await act({ type: "editItem", itemId: item.id, ...fields, ...(forMe ? {} : { audience, recipients }) })
+      ? await act({ type: "editItem", itemId: item.id, ...fields, ...(forMe ? {} : { ...(moved ? shared : {}), recipients }) })
       : await act({
-          type: "addItems", recipients, kind, audience, items: [fields],
-          claim: kind === "idea" && status ? { status, delivery, withUnit: withUnit && audience !== "me" } : null,
+          type: "addItems", recipients, kind, ...shared, items: [fields],
+          claim: claiming && status ? { status, delivery, from: givers, eventId } : null,
         });
     if (ok) onClose();
   }
@@ -142,9 +163,9 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
         {kind === "idea" && !forMe && (
           <fieldset>
             <legend>Who can see this idea?</legend>
-            <label className="check"><input type="radio" name="aud" checked={audience === "family"} onChange={() => setAudience("family")} />Everyone but {them}</label>
-            {givingUnit.length > 1 && <label className="check"><input type="radio" name="aud" checked={audience === "unit"} onChange={() => setAudience("unit")} />Just {label(s, givingUnit)}</label>}
-            {(!item || item.addedBy === s.me || item.audience === "me") && <label className="check"><input type="radio" name="aud" checked={audience === "me"} onChange={() => setAudience("me")} />{item && item.addedBy !== s.me ? "Private" : "Just me"}</label>}
+            <label className="check"><input type="radio" name="aud" checked={audience === "family"} onChange={() => setShared("family")} />Everyone but {them}</label>
+            {sharable.filter((w) => w.ids.length > 1).map((w) => <label key={w.id} className="check"><input type="radio" name="aud" checked={audience === w.id} onChange={() => setShared(w.id)} />Just {label(s, w.ids)}</label>)}
+            {(!item || item.addedBy === s.me || item.audience === "me") && <label className="check"><input type="radio" name="aud" checked={audience === "me"} onChange={() => setShared("me")} />{item && item.addedBy !== s.me ? "Private" : "Just me"}</label>}
           </fieldset>
         )}
         {kind === "idea" && !item && (
@@ -158,7 +179,19 @@ export function ItemForm({ recipients: initial, item, onClose }: { recipients: s
                 <option value="">Just an idea, anyone can have it</option>
               </select>
             </label>
-            {status && audience !== "me" && givingUnit.length > 1 && <label className="check"><input type="checkbox" checked={withUnit} onChange={(e) => setWithUnit(e.target.checked)} />From {label(s, givingUnit)} together</label>}
+            {status && (audience === "family" || givingWays.length > 0) && (
+              <Tucked question="Who's it from?" answer={from === "me" ? "Just me" : givers.length ? label(s, givers) : "Someone else"}>
+                {givingWays.map((w) => <label key={w.id} className="check"><input type="radio" name="from" checked={from === w.id} onChange={() => setFrom(w.id)} />{label(s, w.ids)}</label>)}
+                <label className="check"><input type="radio" name="from" checked={from === "me"} onChange={() => setFrom("me")} />Just me</label>
+                {audience === "family" && <label className="check"><input type="radio" name="from" checked={from === "others"} onChange={() => setFrom("others")} />Someone else</label>}
+                {from === "others" && <PickPeople legend="Who's giving it?" value={named} onChange={setNamed} without={[s.me, ...recipients]} />}
+              </Tucked>
+            )}
+            {status && events.length > 1 && (
+              <Tucked question="What's it for?" answer={events.find((e) => e.id === eventId)!.name}>
+                {events.map((e) => <label key={e.id} className="check"><input type="radio" name="event" checked={e.id === eventId} onChange={() => setEvent(e.id)} />{e.name}</label>)}
+              </Tucked>
+            )}
             {status && <HowGiven value={delivery} onChange={setDelivery} name="how" to={recipients} />}
           </>
         )}

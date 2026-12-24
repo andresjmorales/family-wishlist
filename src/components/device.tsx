@@ -31,11 +31,15 @@ export async function dropPush() {
   await (await reg?.pushManager.getSubscription())?.unsubscribe();
 }
 
-export async function switchPerson() {
+async function leave(stay: boolean) {
   await dropPush().catch(() => {});
-  await call("/api/leave", {}).catch(() => {});
-  location.href = "/";
+  await call("/api/leave", { stay }).catch(() => {});
+  location.href = stay ? "/" : "/welcome";
 }
+/** Back to "which one are you?" */
+export const switchPerson = () => leave(true);
+/** Out of the family, to the home page. */
+export const signOut = () => leave(false);
 
 export function ThisDevice() {
   const { say } = useFamily();

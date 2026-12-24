@@ -8,7 +8,7 @@ import { useFamily } from "@/components/family";
 import { Coverage, Gift } from "@/components/gift";
 import { ItemForm, PasteForm } from "@/components/item-form";
 import type { Member } from "@/lib/types";
-import { byId, forPath, current, giftName, holdDelivery, isTaken, label, shortDate } from "@/lib/people";
+import { byId, forPath, giftName, holdDelivery, householdOf, isTaken, label, shortDate } from "@/lib/people";
 
 export default function PersonPage() {
   const { s, pinRoom, say } = useFamily();
@@ -35,7 +35,7 @@ export default function PersonPage() {
   const wishes = all.filter((i) => i.kind === "wish" && pass(i));
   const ideas = all.filter((i) => i.kind === "idea" && pass(i));
   const onlyMe = mineToo && ids.length === 1;
-  const unitmates = ids.length === 1 && people[0].unitId ? current(s).filter((m) => m.unitId === people[0].unitId).map((m) => m.id) : [];
+  const unitmates = (ids.length === 1 && householdOf(s, ids[0])?.memberIds) || [];
 
   return (
     <div className="stack-lg">
@@ -103,9 +103,26 @@ export default function PersonPage() {
 /** Gifts this person took off this page, in case they want them back. */
 function Removed({ ids }: { ids: string[] }) {
   const { s, act, busy } = useFamily();
-  const list = s.removed.filter((i) => ids.every((r) => i.recipients.includes(r)));
-  if (!list.length) return null;
+  const all = s.removed.filter((i) => ids.every((r) => i.recipients.includes(r)));
+  const list = all.filter((i) => !i.closedEventId);
+  const past = s.events.map((e) => ({ e, gifts: all.filter((i) => i.closedEventId === e.id) })).filter((x) => x.gifts.length > 0);
   return (
+    <>
+    {past.map(({ e, gifts }) => (
+      <details key={e.id} className="removed">
+        <summary>Off your list since {e.name} ({gifts.length})</summary>
+        <div className="card">
+          {gifts.map((i) => (
+            <div key={i.id} className="plan-row">
+              <b>{giftName(i)}</b>
+              <button className="btn sm" disabled={busy} onClick={() => act({ type: "restoreItem", itemId: i.id })}>Still want it</button>
+            </div>
+          ))}
+        </div>
+        <p className="small muted">Someone was down for these. If one never came, or you&apos;d like another, you can put it back for 30 days.</p>
+      </details>
+    ))}
+    {list.length > 0 && (
     <details className="removed">
       <summary>Removed ({list.length})</summary>
       <div className="card">
@@ -118,6 +135,8 @@ function Removed({ ids }: { ids: string[] }) {
       </div>
       <p className="small muted">Only you can see this list. Gifts leave it after 30 days.</p>
     </details>
+    )}
+    </>
   );
 }
 

@@ -4,11 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import { byId, current, forPath, label, sameSet } from "@/lib/people";
-import { Swatch, Swatches } from "./bits";
-import { switchPerson } from "./device";
+import { EventPicker, Swatch, Swatches } from "./bits";
+import { signOut, switchPerson } from "./device";
 import type { Member } from "@/lib/types";
 import { useFamily } from "./family";
-import { MemberForm, PinForm } from "./person-forms";
+import { MemberForm, PinForm, PinGate } from "./person-forms";
 import { RoomView, roomTitle, unreadIn } from "./room";
 
 export function Frame({ children }: { children: React.ReactNode }) {
@@ -25,14 +25,14 @@ export function Frame({ children }: { children: React.ReactNode }) {
   ];
   const me = byId(s, s.me)!;
   const others = current(s).filter((m) => m.id !== s.me);
-  const pairs = s.units.map((u) => current(s).filter((m) => m.unitId === u.id).map((m) => m.id)).filter((ids) => ids.length > 1);
+  const households = s.units.filter((u) => u.household && u.memberIds.length > 1).map((u) => u.memberIds);
   const here = (href: string) => (path === href ? "page" as const : undefined);
   const atPinned = pinned && dock && dock.room.kind === pinned.kind && sameSet(dock.room.ids, pinned.ids);
 
   return (
     <div className={`app${dock ? " docked" : ""}`}>
       <nav className="rail" aria-label="Main">
-        <Link href="/" className="family">{s.family.name}</Link>
+        <div><Link href="/" className="family">{s.family.name}</Link><EventPicker /></div>
         <div>
           {nav.map((n) => (
             <Link key={n.href} href={n.href} className="navlink" aria-current={here(n.href)}>
@@ -40,6 +40,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
               {!!n.count && (n.soft ? <span className="chip" style={{ marginLeft: "auto" }}>{n.count}</span> : <span className="count">{n.count}</span>)}
             </Link>
           ))}
+          {me.isOrganizer && <Link href="/settings" className="navlink" aria-current={here("/settings")}>Settings</Link>}
         </div>
         <div>
           <h2>Your list</h2>
@@ -51,17 +52,17 @@ export function Frame({ children }: { children: React.ReactNode }) {
             <Link key={m.id} href={forPath([m.id])} className="navlink" aria-current={here(forPath([m.id]))}><Swatch wrap={m.wrap} />{m.name}</Link>
           ))}
         </div>
-        {pairs.length > 0 && (
+        {households.length > 0 && (
           <div>
-            <h2>Shared gifts</h2>
-            {pairs.map((ids) => (
+            <h2>Gift groups</h2>
+            {households.map((ids) => (
               <Link key={ids.join()} href={forPath(ids)} className="navlink" aria-current={here(forPath(ids))}><Swatches ids={ids} />{label(s, ids)}</Link>
             ))}
           </div>
         )}
       </nav>
       <header className="bar no-print">
-        <Link href="/" className="family">{s.family.name}</Link>
+        <div className="where"><Link href="/" className="family">{s.family.name}</Link><EventPicker /></div>
         <Badge me={me} />
       </header>
       <main className="main">{children}</main>
@@ -88,12 +89,14 @@ export function Frame({ children }: { children: React.ReactNode }) {
           <Link key={n.href} href={n.href} aria-current={here(n.href)}>{n.short}{!!n.count && !n.soft && <span className="count">{n.count}</span>}</Link>
         ))}
       </nav>
+      <PinGate />
     </div>
   );
 }
 
 /** Always on screen, so nobody has to wonder whose name they're using. */
 function Badge({ me }: { me: Member }) {
+  const { s } = useFamily();
   const menu = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<"details" | "pin" | null>(null);
   const close = () => menu.current?.hidePopover();
@@ -105,7 +108,9 @@ function Badge({ me }: { me: Member }) {
         <Link href={forPath([me.id])} className="navlink" onClick={close}>Your wishlist</Link>
         <button className="navlink" onClick={() => { close(); setForm("details"); }}>Your details</button>
         <button className="navlink" onClick={() => { close(); setForm("pin"); }}>Your PIN</button>
+        {me.isOrganizer && <Link href="/settings" className="navlink" onClick={close}>Family settings</Link>}
         <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
+        <button className="navlink" onClick={signOut}>Sign out of {s.family.name}</button>
       </div>
       {form === "details" && <MemberForm m={me} onClose={() => setForm(null)} />}
       {form === "pin" && <PinForm onClose={() => setForm(null)} />}

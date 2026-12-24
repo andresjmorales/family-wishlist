@@ -3,7 +3,8 @@
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ActionInput } from "@/server/actions";
-import type { Item, RoomKind, State } from "@/lib/types";
+import { nextEvent, openEvents } from "@/lib/people";
+import type { FamilyEvent, Item, RoomKind, State } from "@/lib/types";
 import { Dialog } from "./bits";
 
 export interface RoomRef {
@@ -25,6 +26,10 @@ interface Family {
   /** Pages about a person keep their room pinned alongside. */
   pinRoom: (room: RoomRef | null) => void;
   pinned: RoomRef | null;
+  /** The event they're looking at. Null: all of them, or there aren't any. */
+  event: FamilyEvent | null;
+  /** An event's id, or "all". */
+  lookAt: (event: string) => void;
 }
 
 const Ctx = createContext<Family | null>(null);
@@ -58,6 +63,15 @@ export function FamilyProvider({ initial, children }: { initial: State; children
   const [dock, setDock] = useState<Family["dock"]>(null);
   const [dockOpen, setDockOpen] = useState(false);
   const [pinned, setPinned] = useState<RoomRef | null>(null);
+  const [looking, setLooking] = useState<string | null>(null);
+  useEffect(() => setLooking(localStorage.getItem("fw-event")), []);
+  const lookAt = useCallback((e: string) => { localStorage.setItem("fw-event", e); setLooking(e); }, []);
+  const event = useMemo(() => {
+    const open = openEvents(s);
+    if (looking === "all" && open.length > 1) return null;
+    // Your own birthday isn't something you can shop for.
+    return open.find((e) => e.id === looking) ?? nextEvent(open.filter((e) => e.everyone || e.memberIds.some((m) => m !== s.me))) ?? null;
+  }, [s, looking]);
   const rev = useRef(initial.rev);
   const lastTouch = useRef(0);
   const pathname = usePathname();
@@ -154,8 +168,8 @@ export function FamilyProvider({ initial, children }: { initial: State; children
   useEffect(() => setDockOpen(false), [pathname]);
 
   const value = useMemo<Family>(
-    () => ({ s, act, busy: pending > 0, say, dock, dockOpen, openRoom, closeRoom, pinRoom, pinned }),
-    [s, act, pending, say, dock, dockOpen, openRoom, closeRoom, pinRoom, pinned],
+    () => ({ s, act, busy: pending > 0, say, dock, dockOpen, openRoom, closeRoom, pinRoom, pinned, event, lookAt }),
+    [s, act, pending, say, dock, dockOpen, openRoom, closeRoom, pinRoom, pinned, event, lookAt],
   );
   return (
     <Ctx.Provider value={value}>

@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import type { Item } from "@/lib/types";
 import { useState } from "react";
 import { GiveAs, Swatches } from "@/components/bits";
 import { useFamily } from "@/components/family";
 import { ItemTitle } from "@/components/gift";
-import { byId, cost, forPath, giftName, giversIn, label, money, us } from "@/lib/people";
+import { byId, cost, eventFor, forPath, giftName, giversIn, householdOf, label, money, us, usualWay, waysToGive, type From } from "@/lib/people";
 
 export default function Store() {
   const { s, act, busy } = useFamily();
   const team = us(s);
-  const rows = s.items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim, by: giversIn(claim) })));
+  const flat = (items: Item[]) => items.flatMap((item) => (item.claims ?? []).map((claim) => ({ item, claim, by: giversIn(claim) })));
+  const rows = flat(s.items);
   const stalls = new Map<string, typeof rows>();
   for (const r of rows.filter((r) => r.claim.inStore)) {
     const key = [...r.by].sort().join();
@@ -19,10 +21,10 @@ export default function Store() {
   const canStock = rows.filter((r) => !r.claim.inStore && r.claim.status === "purchased" && r.by.includes(s.me));
 
   // Money is owed when whoever paid isn't giving the gift, or isn't giving it alone.
-  const unitOf = (id: string) => byId(s, id)?.unitId ?? id;
-  const debts = rows
+  const purse = (id: string) => householdOf(s, id)?.id ?? id;
+  const debts = [...rows, ...flat(s.history)]
     .filter((r) => r.claim.boughtBy && !r.claim.inStore && !r.claim.settled)
-    .map((r) => ({ ...r, owes: r.by.filter((g) => unitOf(g) !== unitOf(r.claim.boughtBy!)) }))
+    .map((r) => ({ ...r, owes: r.by.filter((g) => purse(g) !== purse(r.claim.boughtBy!)) }))
     .filter((r) => r.owes.length > 0 && (team.includes(r.claim.boughtBy!) || r.owes.some((g) => team.includes(g))));
 
   return (
@@ -39,7 +41,6 @@ export default function Store() {
             <h2 className="row"><Swatches ids={stall[0].by} />{mineHere ? "Your store" : `${label(s, stall[0].by)}'s store`}</h2>
             <ul className="gifts">
               {stall.map(({ item, claim }) => {
-                const takers = team.filter((m) => !item.recipients.includes(m));
                 return (
                   <li key={claim.id} className="gift">
                     <div className="spread">
@@ -49,7 +50,7 @@ export default function Store() {
                         {claim.note && <p className="small notes">{claim.note}</p>}
                       </div>
                       {mineHere ? <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, inStore: false })}>Take it back</button> : (
-                        <Take claimId={claim.id} team={takers} />
+                        <Take claimId={claim.id} recipients={item.recipients} />
                       )}
                     </div>
                   </li>
@@ -82,7 +83,7 @@ export default function Store() {
               <div key={claim.id} className="plan-row">
                 <div>
                   <b>{giftName(item, claim)}</b>
-                  <p className="small muted">{byId(s, claim.boughtBy!)?.id === s.me ? "You" : byId(s, claim.boughtBy!)?.name} paid{cost(item, claim) !== null && ` ${money(cost(item, claim)!)}`}. {label(s, owes, { you: true })} {owes.length === 1 && owes[0] !== s.me ? "owes" : "owe"} {claim.boughtBy === s.me ? "you" : "them"} {giversIn(claim).some((g) => unitOf(g) === unitOf(claim.boughtBy!)) ? "a share" : "for it"}.</p>
+                  <p className="small muted">{byId(s, claim.boughtBy!)?.id === s.me ? "You" : byId(s, claim.boughtBy!)?.name} paid{cost(item, claim) !== null && ` ${money(cost(item, claim)!)}`}. {label(s, owes, { you: true })} {owes.length === 1 && owes[0] !== s.me ? "owes" : "owe"} {claim.boughtBy === s.me ? "you" : "them"} {giversIn(claim).some((g) => purse(g) === purse(claim.boughtBy!)) ? "a share" : "for it"}.</p>
                 </div>
                 <button className="btn sm" disabled={busy} onClick={() => act({ type: "editClaim", claimId: claim.id, settled: true })}>Paid back</button>
               </div>
@@ -94,14 +95,15 @@ export default function Store() {
   );
 }
 
-function Take({ claimId, team }: { claimId: string; team: string[] }) {
-  const { act, busy } = useFamily();
-  const [soloPick, setSolo] = useState(false);
-  const solo = soloPick || team.length < 2;
+function Take({ claimId, recipients }: { claimId: string; recipients: string[] }) {
+  const { s, act, busy, event } = useFamily();
+  const [pick, setPick] = useState<From | null>(null);
+  const ways = waysToGive(s, recipients);
+  const way = ways.find((w) => w.id === (pick ?? usualWay(s, ways)));
   return (
     <div className="row">
-      <GiveAs team={team} solo={solo} onChange={setSolo} />
-      <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, withUnit: !solo })}>Take it</button>
+      <GiveAs ways={ways} value={way?.id ?? "me"} onChange={setPick} />
+      <button className="btn strong sm" disabled={busy} onClick={() => act({ type: "takeFromStore", claimId, from: way?.ids ?? [s.me], eventId: eventFor(s, recipients, event) })}>Take it</button>
     </div>
   );
 }

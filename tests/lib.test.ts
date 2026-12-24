@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseList, settle, unwrapGoogle } from "@/lib/parse-list";
-import { label } from "@/lib/people";
+import { label, usualWay, waysToGive } from "@/lib/people";
 import type { State } from "@/lib/types";
 
 describe("parseList", () => {
@@ -91,12 +91,27 @@ Gift cards:
 });
 
 describe("label", () => {
-  const m = (id: string, unitId: string | null) => ({ id, name: id, unitId, archived: false });
-  const s = { me: "Olive", units: [{ id: "u", name: "Olive & Max" }, { id: "p", name: "Mom & Dad" }], members: [m("Olive", "u"), m("Max", "u"), m("Pat", "p"), m("Robin", "p"), m("Theo", null)] } as unknown as State;
+  const s = { me: "Olive", members: ["Olive", "Max", "Pat", "Robin", "Theo", "Juno"].map((id) => ({ id, name: id, archived: false })), units: [
+    { id: "u", name: "Olive & Max", household: true, memberIds: ["Olive", "Max"] },
+    { id: "p", name: "Mom & Dad", household: true, memberIds: ["Pat", "Robin"] },
+    { id: "s", name: "The siblings", household: false, memberIds: ["Olive", "Juno", "Theo"] },
+  ] } as unknown as State;
   it("folds whole units and says You when asked", () => {
     expect(label(s, ["Pat", "Robin", "Theo"])).toBe("Theo and Mom & Dad");
     expect(label(s, ["Pat"])).toBe("Pat");
     expect(label(s, ["Olive", "Max"])).toBe("Olive & Max");
     expect(label(s, ["Olive", "Max", "Theo"], { you: true })).toBe("You, Max and Theo");
+  });
+  it("copes with people being in several", () => {
+    expect(label(s, ["Theo", "Olive", "Juno"])).toBe("The siblings");
+    expect(label(s, ["Olive", "Max", "Juno", "Theo"])).toBe("Theo, Juno and Olive & Max");
+  });
+  it("offers each group I'm in, without whoever it's for", () => {
+    expect(waysToGive(s, ["Pat"]).map((w) => w.id)).toEqual(["u", "s"]);
+    expect(waysToGive(s, ["Theo"])[1].ids).toEqual(["Olive", "Juno"]);
+    expect(waysToGive(s, ["Max"]).map((w) => w.id)).toEqual(["s"]);
+    // Siblings have to be picked; a household is assumed.
+    expect(usualWay(s, waysToGive(s, ["Pat"]))).toBe("u");
+    expect(usualWay(s, waysToGive(s, ["Max"]))).toBe("me");
   });
 });
