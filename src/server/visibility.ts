@@ -49,10 +49,10 @@ export function canSeeItem(viewer: Viewer, item: VisItem, groups: Groups): boole
     // gift. Whoever removed it knows, and so does their household. When it's
     // the owner who removed it, their household may well be the ones giving.
     const knows = (p: string) => item.removedBy !== null && !item.recipients.includes(item.removedBy) && groups.together(p, item.removedBy);
-    if (item.kind === "idea" || item.participants.every(knows)) return false;
+    if (item.kind === "idea" || [...item.participants, ...item.payers].every(knows)) return false;
   }
   if (item.audience === "family") return true;
-  if (item.addedBy === viewer.id || item.participants.includes(viewer.id)) return true;
+  if ([item.addedBy, ...item.participants, ...item.payers].includes(viewer.id)) return true;
   // Leaving a group takes your private ideas with you.
   return item.audience === "unit" && groups.inUnit(item.unitId, viewer.id) && groups.inUnit(item.unitId, item.addedBy);
 }

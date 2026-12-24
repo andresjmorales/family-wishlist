@@ -151,6 +151,11 @@ export function paidTogether(s: State) {
   }
   return [...groups.values()].map((g) => ({ ...g, paid: g.paid.sort((a, b) => b.total - a.total) }));
 }
+/** Whoever these are about, without anyone who's getting one of the gifts and mustn't hear of it. */
+export function inOnIt(ids: string[], rows: Row[]): string[] {
+  const left = ids.filter((m) => !rows.some((r) => r.item.recipients.includes(m)));
+  return left.length ? left : ids;
+}
 /** Claimed together, with nobody down as the buyer. */
 export const unpaid = (s: State): Row[] => shared(s).filter(({ claim }) => !claim.boughtBy && canRun(s, claim));
 

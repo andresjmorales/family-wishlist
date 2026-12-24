@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { byId, canRun, canTakeOff, cost, current, eventFor, freeOptions, giftName, giversIn, inEvent, isFirm, isTaken, label, liveOptions, money, openEvents, parsePrice, us, usualWay, waysToGive, type From } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
-import { Confirm, DeliveryChip, ForEvent, GiveAs, HowGiven, Linked, Menu, PickPeople, Picture, Swatches, Swatch, useEventsFor } from "./bits";
+import { Confirm, DeliveryChip, ForEvent, GiveAs, HowGiven, Linked, Menu, PickPeople, Picture, Swatches, Swatch, useEventsFor, WhoPaid } from "./bits";
 import { useFamily } from "./family";
 import { ItemForm } from "./item-form";
 
@@ -258,7 +258,7 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
   }, [together]);
   const [note, setNote] = useState(claim.note);
   const [amount, setAmount] = useState(claim.amount?.toString() ?? "");
-  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount" | "eventId" | "paid">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
+  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount" | "eventId" | "paid">>) => act({ type: "editClaim", claimId: claim.id, ...patch });
   const inIds = giversIn(claim);
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
@@ -310,13 +310,7 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
         </label>
       )}
       {bought && <label className="field">What did it come to?<input value={paid} inputMode="decimal" placeholder="$" onChange={(e) => setPaid(e.target.value)} onBlur={savePaid} /></label>}
-      {bought && new Set([...inIds, s.me, ...(claim.boughtBy ? [claim.boughtBy] : [])]).size > 1 && (
-        <label className="field">Who paid?
-          <select value={claim.boughtBy ?? ""} disabled={busy} onChange={(e) => edit({ boughtBy: e.target.value })}>
-            {[...new Set([...inIds, s.me, ...(claim.boughtBy ? [claim.boughtBy] : [])])].map((m) => <option key={m} value={m}>{byId(s, m)?.name}</option>)}
-          </select>
-        </label>
-      )}
+      {bought && <label className="field">Who paid?<WhoPaid item={item} claim={claim} /></label>}
       <HowGiven value={claim.delivery} name={`how-${claim.id}`} disabled={busy} onChange={(delivery) => edit({ delivery })} to={item.recipients} />
       <fieldset ref={asking} tabIndex={-1}>
         <legend>Go in together</legend>

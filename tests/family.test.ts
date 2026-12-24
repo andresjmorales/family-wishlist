@@ -11,7 +11,7 @@ import { fillPictures } from "@/server/pictures";
 import { readUpload, saveUpload } from "@/server/uploads";
 import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
-import { balances, cost, giftName, isTaken, paidTogether, unpaid } from "@/lib/people";
+import { balances, cost, giftName, inOnIt, isTaken, paidTogether, unpaid } from "@/lib/people";
 
 // Olive & Max are a couple; Juno and Theo are siblings; Pat and Robin are the parents.
 type Name = "olive" | "max" | "juno" | "theo" | "pat" | "robin";
@@ -949,6 +949,28 @@ describe("settling up", () => {
     expect(await nets("theo")).toEqual({ juno: -10 });
     await expect(doAs("max", { type: "settleUp", claimIds: [forMax], withId: id("juno"), on: true })).rejects.toThrow(/not here/);
     await expect(doAs("theo", { type: "settleUp", claimIds: [forTheo], withId: id("juno"), on: true })).rejects.toThrow(/not here/);
+  });
+
+  it("lets someone who isn't giving it have paid, without a share of their own", async () => {
+    // Pat pays for something private the siblings are giving Robin.
+    const sibs = (await doAs("juno", { type: "saveUnit", unitId: null, name: "Siblings", household: false, memberIds: siblings() })).units.find((u) => u.name === "Siblings")!.id;
+    await doAs("juno", { type: "addItems", kind: "idea", audience: "unit", unitId: sibs, recipients: [id("robin")], items: [{ title: "Watch" }], claim: { status: "purchased", from: siblings() } });
+    const claimId = (await claimOf("juno", "Watch")).id;
+    expect(await item("pat", "Watch")).toBeUndefined();
+    await doAs("juno", { type: "editClaim", claimId, boughtBy: id("pat"), paid: 90 });
+    expect((await claimOf("pat", "Watch")).givers.map((g) => g.memberId).sort()).toEqual(siblings().sort());
+    expect(balances(await see("pat"))).toMatchObject([{ net: 30 }, { net: 30 }, { net: 30 }]);
+    expect(await nets("theo")).toEqual({ "pat+robin": -30 });
+    // Robin shares Pat's money, but it's Robin's gift.
+    expect(await item("robin", "Watch")).toBeUndefined();
+    expect(await nets("robin")).toEqual({});
+    const { lines, ids } = balances(await see("theo"))[0];
+    expect(inOnIt(ids, lines)).toEqual([id("pat")]);
+    await doAs("pat", { type: "editClaim", claimId, paid: 120 });
+    await expect(doAs("juno", { type: "editClaim", claimId, boughtBy: id("robin") })).rejects.toThrow(/own gift/);
+    await doAs("pat", { type: "settleUp", claimIds: [claimId], withId: id("theo"), on: true });
+    expect(await nets("theo")).toEqual({});
+    expect(await nets("juno")).toEqual({ "pat+robin": -40 });
   });
 
   it("asks who paid when nobody's down for it, even after the event", async () => {
