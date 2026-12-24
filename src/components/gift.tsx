@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { byId, canRun, canTakeOff, current, eventFor, freeOptions, giftName, giversIn, inEvent, isFirm, isTaken, label, liveOptions, money, openEvents, us, usualWay, waysToGive, type From } from "@/lib/people";
+import { byId, canRun, canTakeOff, cost, current, eventFor, freeOptions, giftName, giversIn, inEvent, isFirm, isTaken, label, liveOptions, money, openEvents, parsePrice, us, usualWay, waysToGive, type From } from "@/lib/people";
 import type { Claim, Item, Status } from "@/lib/types";
 import { shopName } from "@/lib/shop";
 import { Confirm, DeliveryChip, ForEvent, GiveAs, HowGiven, Linked, Menu, PickPeople, Picture, Swatches, Swatch, useEventsFor } from "./bits";
 import { useFamily } from "./family";
-import { ItemForm, parsePrice } from "./item-form";
+import { ItemForm } from "./item-form";
 
 export const STATUS: Record<Status, string> = { thinking: "Maybe", committed: "Claimed", purchased: "Purchased", given: "Given" };
 
@@ -258,7 +258,7 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
   }, [together]);
   const [note, setNote] = useState(claim.note);
   const [amount, setAmount] = useState(claim.amount?.toString() ?? "");
-  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount" | "eventId">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
+  const edit = (patch: Partial<Pick<Claim, "status" | "delivery" | "openToJoin" | "inStore" | "note" | "optionIds" | "amount" | "eventId" | "paid">> & { boughtBy?: string }) => act({ type: "editClaim", claimId: claim.id, ...patch });
   const inIds = giversIn(claim);
   const could = current(s).filter((m) => !item.recipients.includes(m.id) && !inIds.includes(m.id));
   const bought = claim.status === "purchased" || claim.status === "given";
@@ -270,6 +270,13 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
   const free = freeOptions(item);
   const choices = liveOptions(item).filter((o) => free.includes(o) || claim.optionIds.includes(o.id));
   const toggle = (o: string) => edit({ optionIds: claim.optionIds.includes(o) ? claim.optionIds.filter((x) => x !== o) : item.pick === "any" ? [...claim.optionIds, o] : [o] });
+  const full = cost(item, claim);
+  const [paid, setPaid] = useState(full === null ? "" : money(full).slice(1));
+  function savePaid() {
+    const n = parsePrice(paid);
+    if (n === undefined) return say("That price doesn't look like a number.");
+    if (n !== full) edit({ paid: n });
+  }
   function saveAmount() {
     const n = parsePrice(amount);
     if (n === undefined) return say("That amount doesn't look like a number.");
@@ -302,10 +309,11 @@ function ClaimControls({ claim, item, together }: { claim: Claim; item: Item; to
           </select>
         </label>
       )}
-      {bought && inIds.length + (claim.boughtBy && !inIds.includes(claim.boughtBy) ? 1 : 0) > 1 && (
+      {bought && <label className="field">What did it come to?<input value={paid} inputMode="decimal" placeholder="$" onChange={(e) => setPaid(e.target.value)} onBlur={savePaid} /></label>}
+      {bought && new Set([...inIds, s.me, ...(claim.boughtBy ? [claim.boughtBy] : [])]).size > 1 && (
         <label className="field">Who paid?
           <select value={claim.boughtBy ?? ""} disabled={busy} onChange={(e) => edit({ boughtBy: e.target.value })}>
-            {[...new Set([...inIds, ...(claim.boughtBy ? [claim.boughtBy] : [])])].map((m) => <option key={m} value={m}>{byId(s, m)?.name}</option>)}
+            {[...new Set([...inIds, s.me, ...(claim.boughtBy ? [claim.boughtBy] : [])])].map((m) => <option key={m} value={m}>{byId(s, m)?.name}</option>)}
           </select>
         </label>
       )}

@@ -41,13 +41,13 @@ export interface Claim {
   openToJoin: boolean;
   inStore: boolean;
   boughtBy: string | null;
-  settled: boolean;
+  paid: number | null; // what it really came to; null: the listed price will do
   note: string;
   optionIds: string[]; // empty until they've decided which
   amount: number | null; // gift cards only
   eventId: string | null; // null: not for any event in particular
   createdAt: string;
-  givers: { memberId: string; state: "in" | "invited"; invitedBy: string | null }[]; // in, with invitedBy: put down by them
+  givers: { memberId: string; state: "in" | "invited"; invitedBy: string | null; settled: boolean }[]; // in, with invitedBy: put down by them; settled: paid back their share
 }
 
 export interface Option {

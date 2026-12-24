@@ -11,7 +11,7 @@ import { fillPictures } from "@/server/pictures";
 import { readUpload, saveUpload } from "@/server/uploads";
 import { deliver, subscribe, Subscription, type Notice } from "@/server/push";
 import { readState, type Me } from "@/server/state";
-import { cost, giftName, isTaken } from "@/lib/people";
+import { balances, cost, giftName, isTaken, paidTogether, unpaid } from "@/lib/people";
 
 // Olive & Max are a couple; Juno and Theo are siblings; Pat and Robin are the parents.
 type Name = "olive" | "max" | "juno" | "theo" | "pat" | "robin";
@@ -173,13 +173,16 @@ describe("the store", () => {
     await expect(doAs("juno", { type: "takeFromStore", claimId })).rejects.toThrow(/Too late/);
 
     const c = await claimOf("juno", "Flannel");
-    expect(c).toMatchObject({ status: "purchased", inStore: false, boughtBy: id("pat"), settled: false });
+    expect(c).toMatchObject({ status: "purchased", inStore: false, boughtBy: id("pat") });
     expect(c.givers.map((g) => g.memberId).sort()).toEqual([id("olive"), id("max")].sort());
 
-    // Pat isn't giving it any more, but can still tick off the money, and only that.
+    // Pat isn't giving it any more, but can still say what it cost and be paid back, and only that.
     await expect(doAs("pat", { type: "editClaim", claimId, status: "thinking" })).rejects.toThrow(/Only the people/);
-    await doAs("pat", { type: "editClaim", claimId, settled: true });
-    expect((await claimOf("olive", "Flannel")).settled).toBe(true);
+    await doAs("pat", { type: "editClaim", claimId, paid: 48.5 });
+    expect(balances(await see("pat"))).toMatchObject([{ ids: expect.arrayContaining([id("olive"), id("max")]), net: 48.5 }]);
+    expect(balances(await see("max"))).toMatchObject([{ net: -48.5 }]);
+    await doAs("pat", { type: "settleUp", claimIds: [claimId], withId: id("max"), on: true });
+    expect((await claimOf("olive", "Flannel")).givers.every((g) => g.settled)).toBe(true);
   });
 });
 
@@ -884,12 +887,81 @@ describe("events", () => {
     await doAs("juno", { type: "takeFromStore", claimId, eventId: xmas });
     await wrapUp(xmas);
     expect(await past("pat")).toEqual(["Tent"]);
-    await doAs("pat", { type: "editClaim", claimId, settled: true });
+    await doAs("pat", { type: "settleUp", claimIds: [claimId], withId: id("juno"), on: true });
     await doAs("olive", { type: "reopenEvent", eventId: xmas });
-    expect(await claimOf("max", "Tent")).toMatchObject({ eventId: xmas, settled: true });
+    expect(await claimOf("max", "Tent")).toMatchObject({ eventId: xmas, givers: [{ settled: true }] });
     expect(await titles("theo")).toEqual(["Tent"]);
     // Taking the event away leaves the claim be.
     await doAs("olive", { type: "removeEvent", eventId: xmas });
     expect(await claimOf("max", "Tent")).toMatchObject({ eventId: null, status: "purchased" });
+  });
+});
+
+describe("settling up", () => {
+  const siblings = () => [id("olive"), id("juno"), id("theo")];
+  const buy = async (by: Name, title: string, paid: number | null, from = siblings(), to: Name = "pat") => {
+    await wish(to, [to], title);
+    await doAs(by, { type: "claim", itemId: (await item(by, title))!.id, status: "purchased", from });
+    const claimId = (await claimOf(by, title)).id;
+    if (paid !== null) await doAs(by, { type: "editClaim", claimId, paid });
+    return claimId;
+  };
+  const nets = async (n: Name) => Object.fromEntries(balances(await see(n)).filter((b) => b.lines.length).map((b) => [b.ids.map((x) => Object.keys(who).find((k) => id(k as Name) === x)).sort().join("+"), b.net]));
+
+  it("adds up both ways, by what it really came to", async () => {
+    await buy("olive", "Grill", 100);
+    await buy("juno", "Hat", 30);
+    expect(await nets("olive")).toEqual({ juno: 23.33, theo: 33.33 });
+    expect(await nets("juno")).toEqual({ "max+olive": -23.33, theo: 10 });
+    expect(await nets("theo")).toEqual({ "max+olive": -33.33, juno: -10 });
+    expect(await nets("max")).toEqual(await nets("olive"));
+    expect(paidTogether(await see("theo"))).toMatchObject([{ total: 130, paid: [{ id: id("olive"), total: 100 }, { id: id("juno"), total: 30 }] }]);
+    expect(await nets("pat")).toEqual({});
+    expect(paidTogether(await see("pat"))).toEqual([]);
+  });
+
+  it("settles with one person at a time, and can be undone", async () => {
+    const claimIds = [await buy("olive", "Grill", 90), await buy("juno", "Hat", 30)];
+    await doAs("juno", { type: "settleUp", claimIds, withId: id("olive"), on: true });
+    expect(await nets("olive")).toEqual({ theo: 30 });
+    expect(await nets("theo")).toEqual({ "max+olive": -30, juno: -10 });
+    await doAs("olive", { type: "settleUp", claimIds: [claimIds[0]], withId: id("juno"), on: false });
+    expect(await nets("olive")).toEqual({ juno: 30, theo: 30 });
+    // Theo doesn't get to say what's between the other two, and Pat can't tell there's anything there.
+    await expect(doAs("max", { type: "settleUp", claimIds, withId: id("olive"), on: true })).rejects.toThrow(/share what you spend/);
+    await expect(doAs("robin", { type: "settleUp", claimIds, withId: id("olive"), on: true })).rejects.toThrow(/not here/);
+    await expect(doAs("pat", { type: "settleUp", claimIds, withId: id("olive"), on: true })).rejects.toThrow(/not here/);
+  });
+
+  it("starts over when it turns out someone else paid", async () => {
+    const claimId = await buy("olive", "Grill", 90);
+    await doAs("theo", { type: "settleUp", claimIds: [claimId], withId: id("olive"), on: true });
+    await doAs("theo", { type: "editClaim", claimId, boughtBy: id("juno") });
+    expect(await nets("theo")).toEqual({ juno: -30 });
+  });
+
+  it("never lets on about a gift for the person looking", async () => {
+    await buy("juno", "Hat", 30);
+    const forMax = await buy("juno", "Watch", 80, [id("olive"), id("juno")], "max");
+    const forTheo = await buy("olive", "Tent", 200, [id("olive"), id("juno")], "theo");
+    expect(await nets("olive")).toEqual({ juno: 50 }); // 100 for the tent, less 40 and 10
+    expect(await nets("max")).toEqual({ juno: 90 });
+    expect(await nets("theo")).toEqual({ juno: -10 });
+    await expect(doAs("max", { type: "settleUp", claimIds: [forMax], withId: id("juno"), on: true })).rejects.toThrow(/not here/);
+    await expect(doAs("theo", { type: "settleUp", claimIds: [forTheo], withId: id("juno"), on: true })).rejects.toThrow(/not here/);
+  });
+
+  it("asks who paid when nobody's down for it, even after the event", async () => {
+    const xmas = (await doAs("olive", { type: "saveEvent", eventId: null, name: "Christmas", day: null, everyone: true })).events[0].id;
+    await wish("pat", ["pat"], "Grill");
+    await doAs("olive", { type: "claim", itemId: (await item("olive", "Grill"))!.id, status: "committed", from: siblings(), eventId: xmas });
+    const claimId = (await claimOf("olive", "Grill")).id;
+    await doAs("olive", { type: "closeEvent", eventId: xmas, claimed: "given" });
+    expect(unpaid(await see("juno")).map((r) => r.claim.id)).toEqual([claimId]);
+    expect(unpaid(await see("robin"))).toEqual([]);
+    await doAs("juno", { type: "editClaim", claimId, boughtBy: id("juno") });
+    expect(balances(await see("juno"))).toMatchObject([{ net: 0, lines: [{ share: null }] }, { net: 0 }]);
+    await doAs("juno", { type: "editClaim", claimId, paid: 60 });
+    expect(await nets("juno")).toEqual({ "max+olive": 20, theo: 20 });
   });
 });
