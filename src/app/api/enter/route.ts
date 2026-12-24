@@ -4,7 +4,7 @@ import { createFamily, endSession, enterAs } from "@/server/identity";
 
 const name = z.string().trim().min(1, "A name is needed.").max(40, "Keep names under 40 characters.");
 const Body = z.union([
-  z.object({ family: z.string().trim().min(1, "Give your family a name.").max(60), you: name, others: z.array(name).max(50), setupCode: z.string().max(200).optional() }),
+  z.object({ family: z.string().trim().min(1, "Give your family a name.").max(60), you: name, pin: z.string().regex(/^\d{4,8}$/, "A PIN is 4 to 8 digits."), others: z.array(name).max(50), setupCode: z.string().max(200).optional() }),
   z.object({ code: z.string().max(64), memberId: z.uuid(), pin: z.string().max(8).optional() }),
   z.object({ code: z.string().max(64), newName: name }),
 ]);

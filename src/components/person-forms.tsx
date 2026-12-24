@@ -1,17 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { byId } from "@/lib/people";
+import { byId, needsPin } from "@/lib/people";
 import type { Member } from "@/lib/types";
-import { Confirm, Dialog, Swatch } from "./bits";
+import { Dialog, Swatch } from "./bits";
+import { switchPerson } from "./device";
 import { useFamily } from "./family";
+
+export function AddPerson() {
+  const { act, busy, say } = useFamily();
+  const [name, setName] = useState("");
+  return (
+    <form className="row" onSubmit={async (e) => { e.preventDefault(); if (await act({ type: "addMember", name })) { say(`Added ${name.trim()}`); setName(""); } }}>
+      <input className="grow" aria-label="Name" placeholder="Their name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+      <button className="btn" disabled={busy || !name.trim()}>Add</button>
+    </form>
+  );
+}
 
 export function MemberForm({ m, onClose }: { m: Member; onClose: () => void }) {
   const { s, act, busy } = useFamily();
   const [f, setF] = useState({ name: m.name, address: m.address, homeFrom: m.homeFrom ?? "", about: m.about, wrap: m.wrap });
-  const [removing, setRemoving] = useState(false);
   const isMe = m.id === s.me;
-  const organizer = byId(s, s.me)!.isOrganizer;
   return (
     <Dialog title={isMe ? "Your details" : m.name} onClose={onClose}>
       <form className="stack" style={{ gap: "1.1rem" }} onSubmit={async (e) => { e.preventDefault(); if (await act({ type: "editMember", memberId: m.id, ...f, homeFrom: f.homeFrom || null })) onClose(); }}>
@@ -31,32 +41,42 @@ export function MemberForm({ m, onClose }: { m: Member; onClose: () => void }) {
           </div>
         </fieldset>
         <button className="btn primary" disabled={busy}>Save</button>
-        {organizer && !isMe && (
-          <div className="row">
-            {m.hasPin && <button type="button" className="btn sm" disabled={busy} onClick={async () => { if (await act({ type: "clearPin", memberId: m.id })) onClose(); }}>Clear forgotten PIN</button>}
-            <button type="button" className="btn sm danger" disabled={busy} onClick={() => setRemoving(true)}>Remove {m.name}</button>
-            {removing && <Confirm title={`Remove ${m.name} from the family?`} yes={`Remove ${m.name}`} onYes={async () => { if (await act({ type: "removeMember", memberId: m.id })) onClose(); }} onClose={() => setRemoving(false)}><p>Their list goes away for everyone. This can&apos;t be undone.</p></Confirm>}
-          </div>
-        )}
       </form>
     </Dialog>
   );
 }
 
 export function PinForm({ onClose }: { onClose: () => void }) {
+  const { s } = useFamily();
+  return <Dialog title={byId(s, s.me)!.hasPin ? "Change your PIN" : "Set a PIN"} onClose={onClose}><PinFields onDone={onClose} /></Dialog>;
+}
+
+function PinFields({ onDone }: { onDone?: () => void }) {
   const { s, act, busy, say } = useFamily();
   const [pin, setPin] = useState("");
-  const has = byId(s, s.me)!.hasPin;
-  const save = async (p: string | null) => { if (await act({ type: "setPin", pin: p })) { say(p ? "PIN set" : "PIN removed"); onClose(); } };
+  const me = byId(s, s.me)!;
+  const save = async (p: string | null) => { if (await act({ type: "setPin", pin: p })) { say(p ? "PIN set" : "PIN removed"); onDone?.(); } };
   return (
-    <Dialog title={has ? "Change your PIN" : "Set a PIN"} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); save(pin); }}>
-        <label className="field">4 to 8 digits<small>You&apos;ll only need it when you open the app on a new device.</small><input type="password" inputMode="numeric" autoComplete="new-password" pattern="\d{4,8}" value={pin} maxLength={8} required onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} /></label>
-        <div className="spread">
-          <button className="btn primary" disabled={busy || pin.length < 4}>Save PIN</button>
-          {has && <button type="button" className="btn" disabled={busy} onClick={() => save(null)}>Remove PIN</button>}
-        </div>
-      </form>
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); save(pin); }}>
+      <label className="field">4 to 8 digits<small>You&apos;ll only need it when you open the app somewhere new. Anywhere else that&apos;s open as you now will ask for it.</small><input type="password" inputMode="numeric" autoComplete="new-password" pattern="\d{4,8}" value={pin} maxLength={8} required onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} /></label>
+      <div className="spread">
+        <button className="btn primary" disabled={busy || pin.length < 4}>Save PIN</button>
+        {me.hasPin && !needsPin(s, me) && <button type="button" className="btn" disabled={busy} onClick={() => save(null)}>Remove PIN</button>}
+      </div>
+    </form>
+  );
+}
+
+/** Stands in the way until they've set one, if they have to. */
+export function PinGate() {
+  const { s } = useFamily();
+  const me = byId(s, s.me)!;
+  if (me.hasPin || !needsPin(s, me)) return null;
+  return (
+    <Dialog title="Set a PIN to carry on" onClose={() => {}} closeLabel={null}>
+      <p>{me.isOrganizer ? "You're an organizer, so you can change things for everyone. A PIN keeps anyone else with the family link from doing it as you." : "Your family asks everyone to have one, so nobody else can open the app as you."}</p>
+      <PinFields />
+      <div><button className="btn quiet sm" onClick={switchPerson}>Not {me.name}? Switch person</button></div>
     </Dialog>
   );
 }

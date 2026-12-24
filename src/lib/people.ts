@@ -29,6 +29,8 @@ export function label(s: State, ids: string[], opts: { you?: boolean } = {}): st
 export const householdOf = (s: State, id: string): Unit | undefined => s.units.find((u) => u.household && u.memberIds.includes(id));
 /** Me and my household. */
 export const us = (s: State): string[] => householdOf(s, s.me)?.memberIds ?? [s.me];
+/** Organizers can change things for everyone, so theirs is never optional. */
+export const needsPin = (s: State, m: Member): boolean => m.isOrganizer || s.family.pinsRequired;
 /** Every group I'm in. My household comes first. */
 export const myGroups = (s: State): Unit[] => s.units.filter((u) => u.memberIds.includes(s.me));
 

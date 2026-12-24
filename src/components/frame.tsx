@@ -5,10 +5,10 @@ import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import { byId, current, forPath, label, sameSet } from "@/lib/people";
 import { Swatch, Swatches } from "./bits";
-import { switchPerson } from "./device";
+import { signOut, switchPerson } from "./device";
 import type { Member } from "@/lib/types";
 import { useFamily } from "./family";
-import { MemberForm, PinForm } from "./person-forms";
+import { MemberForm, PinForm, PinGate } from "./person-forms";
 import { RoomView, roomTitle, unreadIn } from "./room";
 
 export function Frame({ children }: { children: React.ReactNode }) {
@@ -40,6 +40,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
               {!!n.count && (n.soft ? <span className="chip" style={{ marginLeft: "auto" }}>{n.count}</span> : <span className="count">{n.count}</span>)}
             </Link>
           ))}
+          {me.isOrganizer && <Link href="/settings" className="navlink" aria-current={here("/settings")}>Settings</Link>}
         </div>
         <div>
           <h2>Your list</h2>
@@ -88,12 +89,14 @@ export function Frame({ children }: { children: React.ReactNode }) {
           <Link key={n.href} href={n.href} aria-current={here(n.href)}>{n.short}{!!n.count && !n.soft && <span className="count">{n.count}</span>}</Link>
         ))}
       </nav>
+      <PinGate />
     </div>
   );
 }
 
 /** Always on screen, so nobody has to wonder whose name they're using. */
 function Badge({ me }: { me: Member }) {
+  const { s } = useFamily();
   const menu = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<"details" | "pin" | null>(null);
   const close = () => menu.current?.hidePopover();
@@ -105,7 +108,9 @@ function Badge({ me }: { me: Member }) {
         <Link href={forPath([me.id])} className="navlink" onClick={close}>Your wishlist</Link>
         <button className="navlink" onClick={() => { close(); setForm("details"); }}>Your details</button>
         <button className="navlink" onClick={() => { close(); setForm("pin"); }}>Your PIN</button>
+        {me.isOrganizer && <Link href="/settings" className="navlink" onClick={close}>Family settings</Link>}
         <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
+        <button className="navlink" onClick={signOut}>Sign out of {s.family.name}</button>
       </div>
       {form === "details" && <MemberForm m={me} onClose={() => setForm(null)} />}
       {form === "pin" && <PinForm onClose={() => setForm(null)} />}

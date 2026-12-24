@@ -8,6 +8,7 @@ export const RESTORE_DAYS = 30;
 export interface Me {
   id: string;
   familyId: string;
+  session?: string; // which sign-in this is
 }
 
 export async function currentRev(me: Me): Promise<number> {
@@ -32,7 +33,7 @@ export async function loadUnits(tx: Tx, familyId: string): Promise<Unit[]> {
 /** Everything `me` is allowed to know about their family, and nothing else. */
 export async function loadState(tx: Tx, me: Me): Promise<State> {
   const fid = me.familyId;
-  const [family] = await tx`select name, invite_code, rev from wishlist.families where id = ${fid}`;
+  const [family] = await tx`select name, invite_code, pins_required, rev from wishlist.families where id = ${fid}`;
   const units = await loadUnits(tx, fid);
   const memberRows = await tx`
     select id, name, wrap, address, home_from::text as home_from, about,
@@ -161,7 +162,7 @@ export async function loadState(tx: Tx, me: Me): Promise<State> {
   return {
     rev: Number(family.rev),
     me: me.id,
-    family: { name: family.name, inviteCode: family.invite_code },
+    family: { name: family.name, inviteCode: family.invite_code, pinsRequired: family.pins_required },
     members,
     units,
     items,

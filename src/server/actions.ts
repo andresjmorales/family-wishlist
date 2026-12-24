@@ -63,6 +63,8 @@ export const Action = z.discriminatedUnion("type", [
   z.object({ type: z.literal("removeMember"), memberId: id }),
   z.object({ type: z.literal("setPin"), pin: pin.nullable() }),
   z.object({ type: z.literal("clearPin"), memberId: id }),
+  z.object({ type: z.literal("requirePins"), on: z.boolean() }),
+  z.object({ type: z.literal("setOrganizer"), memberId: id, on: z.boolean() }),
   z.object({ type: z.literal("saveUnit"), unitId: id.nullable(), name: text(60).min(1, "A name is needed."), household: z.boolean(), memberIds: ids.refine((m) => m.length > 1, "A group needs at least two people.") }),
   z.object({ type: z.literal("removeUnit"), unitId: id }),
   z.object({ type: z.literal("renameFamily"), name: text(60).min(1, "A name is needed.") }),
@@ -79,6 +81,8 @@ interface Person extends Viewer {
 interface Ctx {
   tx: Tx;
   me: Person;
+  session?: string;
+  mustHavePin: boolean;
   familyId: string;
   people: Map<string, Person>; // current members only
   groups: Groups;
@@ -94,15 +98,18 @@ export async function act(who: Me, action: Action, onNotices?: (n: Notice[]) => 
     if (action.type === "markRead") await tx`select 1 from wishlist.families where id = ${who.familyId} for update`;
     else await tx`update wishlist.families set rev = rev + 1 where id = ${who.familyId}`;
 
-    const rows = await tx`select id, name, is_organizer from wishlist.members
+    const rows = await tx`select id, name, is_organizer, pin_hash is not null as has_pin from wishlist.members
       where family_id = ${who.familyId} and archived_at is null`;
     const people = new Map<string, Person>(
       rows.map((r) => [r.id, { id: r.id, name: r.name, isOrganizer: r.is_organizer }]),
     );
     const me = people.get(who.id);
     if (!me) throw new UserError("You're no longer in this family.", 401);
+    const [family] = await tx`select pins_required from wishlist.families where id = ${who.familyId}`;
+    const mustHavePin = me.isOrganizer || family.pins_required;
+    if (mustHavePin && !rows.find((r) => r.id === me.id)!.has_pin && action.type !== "setPin" && action.type !== "markRead") throw new UserError("Set a PIN first.", 403);
     const groups = groupsOf(await loadUnits(tx, who.familyId));
-    await run({ tx, me, familyId: who.familyId, people, groups, notices }, action);
+    await run({ tx, me, session: who.session, mustHavePin, familyId: who.familyId, people, groups, notices }, action);
     return loadState(tx, who);
   })) as State;
   // Only once it's really saved.
@@ -523,24 +530,39 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
     case "removeMember":
       mustOrganize(me);
       checkPeople(ctx, [a.memberId]);
-      if (a.memberId === me.id) throw new UserError("You're the organizer, so you can't remove yourself.");
+      if (a.memberId === me.id) throw new UserError("You can't remove yourself. Another organizer can.");
       await tx`update wishlist.members set archived_at = now(), address = '', about = '', home_from = null, pin_hash = null where id = ${a.memberId}`;
       await tx`delete from wishlist.sessions where member_id = ${a.memberId}`;
       await tx`delete from wishlist.unit_members where member_id = ${a.memberId}`;
       await tidyUnits(ctx);
       return;
     case "setPin":
+      if (a.pin === null && ctx.mustHavePin) throw new UserError(me.isOrganizer ? "Organizers need a PIN." : "Everyone here needs a PIN.");
       await tx`update wishlist.members set pin_hash = ${a.pin === null ? null : hashPin(a.pin)}, pin_fails = 0, pin_locked_until = null where id = ${me.id}`;
+      // Someone may have been in as them before there was one.
+      if (a.pin !== null && ctx.session) await tx`delete from wishlist.sessions where member_id = ${me.id} and token_hash <> ${ctx.session}`;
       return;
     case "clearPin":
       mustOrganize(me);
       checkPeople(ctx, [a.memberId]);
       await tx`update wishlist.members set pin_hash = null, pin_fails = 0, pin_locked_until = null where id = ${a.memberId}`;
+      // It may be the wrong person who set it.
+      if (a.memberId !== me.id) await tx`delete from wishlist.sessions where member_id = ${a.memberId}`;
+      return;
+    case "requirePins":
+      mustOrganize(me);
+      await tx`update wishlist.families set pins_required = ${a.on} where id = ${familyId}`;
+      return;
+    case "setOrganizer":
+      mustOrganize(me);
+      checkPeople(ctx, [a.memberId]);
+      if (!a.on && ![...ctx.people.values()].some((p) => p.isOrganizer && p.id !== a.memberId)) throw new UserError("Someone has to be the organizer. Pick another one first.");
+      await tx`update wishlist.members set is_organizer = ${a.on} where id = ${a.memberId}`;
       return;
     case "saveUnit": {
       checkPeople(ctx, a.memberIds);
       // A group shares its private ideas, so you can't just add yourself to one.
-      if (!me.isOrganizer && !(a.unitId ? ctx.groups.inUnit(a.unitId, me.id) : a.memberIds.includes(me.id))) throw new UserError("Only the organizer can set up other people's groups.", 403);
+      if (!me.isOrganizer && !(a.unitId ? ctx.groups.inUnit(a.unitId, me.id) : a.memberIds.includes(me.id))) throw new UserError("Only an organizer can set up other people's groups.", 403);
       if (a.household) {
         // Two would leave no telling whose money it is, or who gets shared gifts.
         const taken = (await loadUnits(tx, familyId)).filter((u) => u.household && u.id !== a.unitId).flatMap((u) => u.memberIds);
@@ -560,7 +582,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
       return;
     }
     case "removeUnit":
-      if (!me.isOrganizer && !ctx.groups.inUnit(a.unitId, me.id)) throw new UserError("Only the organizer can change other people's groups.", 403);
+      if (!me.isOrganizer && !ctx.groups.inUnit(a.unitId, me.id)) throw new UserError("Only an organizer can change other people's groups.", 403);
       await tx`delete from wishlist.units where id = ${a.unitId} and family_id = ${familyId}`;
       return;
     case "renameFamily":
@@ -575,7 +597,7 @@ async function run(ctx: Ctx, a: Action): Promise<void> {
 }
 
 function mustOrganize(me: Person) {
-  if (!me.isOrganizer) throw new UserError("Only the organizer can do that.", 403);
+  if (!me.isOrganizer) throw new UserError("Only an organizer can do that.", 403);
 }
 
 async function tidyUnits(ctx: Ctx) {

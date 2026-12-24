@@ -1,22 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Confirm, Dialog, PickPeople, Swatch, Swatches } from "@/components/bits";
+import { Dialog, PickPeople, Swatch, Swatches } from "@/components/bits";
 import { switchPerson, ThisDevice } from "@/components/device";
 import { useFamily } from "@/components/family";
-import { MemberForm, PinForm } from "@/components/person-forms";
+import { AddPerson, MemberForm, PinForm } from "@/components/person-forms";
 import { byId, current, holdDelivery, householdOf, listNames, shortDate } from "@/lib/people";
 import type { Member, Unit } from "@/lib/types";
 
 export default function People() {
-  const { s, act, busy, say } = useFamily();
+  const { s, say } = useFamily();
   const me = byId(s, s.me)!;
   const people = [me, ...current(s).filter((m) => m.id !== s.me)];
   const [editing, setEditing] = useState<Member | null>(null);
   const [unit, setUnit] = useState<Unit | "new" | null>(null);
   const [pinning, setPinning] = useState(false);
-  const [replacing, setReplacing] = useState(false);
-  const [name, setName] = useState("");
   const [link, setLink] = useState("");
   useEffect(() => setLink(`${location.origin}/join/${s.family.inviteCode}`), [s.family.inviteCode]);
 
@@ -24,7 +23,10 @@ export default function People() {
     <div className="stack-lg">
       <div className="spread">
         <h1>Family</h1>
-        <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
+        <div className="row">
+          {me.isOrganizer && <Link className="btn" href="/settings">Settings</Link>}
+          <button className="btn" onClick={switchPerson}>Not {me.name}? Switch person</button>
+        </div>
       </div>
 
       <section className="card stack">
@@ -34,8 +36,12 @@ export default function People() {
           <input readOnly value={link} aria-label="Family link" onFocus={(e) => e.target.select()} />
           <button className="btn primary" onClick={() => navigator.clipboard.writeText(link).then(() => say("Link copied"), () => say("Couldn't copy it. Select the link instead."))}>Copy</button>
         </div>
-        {me.isOrganizer && <div><button className="btn quiet sm" style={{ paddingInline: 0 }} disabled={busy} onClick={() => setReplacing(true)}>Replace the link</button></div>}
-        {replacing && <Confirm title="Replace the family link?" yes="Replace it" onYes={() => act({ type: "newInvite" })} onClose={() => setReplacing(false)}><p>The old link will stop working. People already in stay in.</p></Confirm>}
+      </section>
+
+      <section id="add" className="card stack">
+        <h2>Add someone</h2>
+        <AddPerson />
+        <p className="small muted">People can also add themselves from the family link.</p>
       </section>
 
       <section className="stack">
@@ -63,10 +69,6 @@ export default function People() {
             </li>
           ))}
         </ul>
-        <form id="add" className="row" onSubmit={async (e) => { e.preventDefault(); if (await act({ type: "addMember", name })) setName(""); }}>
-          <input className="grow" aria-label="Name" placeholder="Add someone by name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-          <button className="btn" disabled={busy || !name.trim()}>Add</button>
-        </form>
       </section>
 
       <section className="stack">
@@ -84,28 +86,10 @@ export default function People() {
 
       <ThisDevice />
 
-      {me.isOrganizer && (
-        <section className="stack">
-          <h2>Family name</h2>
-          <FamilyName />
-        </section>
-      )}
-
       {editing && <MemberForm m={editing} onClose={() => setEditing(null)} />}
       {unit && <UnitForm unit={unit === "new" ? null : unit} onClose={() => setUnit(null)} />}
       {pinning && <PinForm onClose={() => setPinning(false)} />}
     </div>
-  );
-}
-
-function FamilyName() {
-  const { s, act, busy } = useFamily();
-  const [name, setName] = useState(s.family.name);
-  return (
-    <form className="row" onSubmit={(e) => { e.preventDefault(); act({ type: "renameFamily", name }); }}>
-      <input className="grow" aria-label="Family name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-      <button className="btn" disabled={busy || !name.trim() || name === s.family.name}>Rename</button>
-    </form>
   );
 }
 

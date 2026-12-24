@@ -17,7 +17,7 @@ async function call(path, body, cookie = "") {
   return { data, jar };
 }
 
-const start = await call("/api/enter", { family: "The Juniper family", you: "Olive", others: ["Max", "Juno", "Theo", "Mom", "Dad"], setupCode: process.env.SETUP_CODE });
+const start = await call("/api/enter", { family: "The Juniper family", you: "Olive", pin: "1234", others: ["Max", "Juno", "Theo", "Mom", "Dad"], setupCode: process.env.SETUP_CODE });
 const first = (await call("/api/state", null, start.jar)).data;
 const code = first.family.inviteCode;
 const id = Object.fromEntries(first.members.map((m) => [m.name, m.id]));
@@ -85,4 +85,4 @@ await as("Juno", { ...sansTheo, body: "How big is the tent? I could go in on it"
 await as("Dad", { ...sansTheo, body: "Is anyone doing the pan?" });
 await as("Juno", { type: "say", kind: "dm", memberIds: [id.Olive, id.Juno], body: "Want to split something for Mom & Dad?" });
 
-console.log(`Demo family ready. Open this and pick anyone:\n${base}/join/${code}`);
+console.log(`Demo family ready. Open this and pick anyone. Olive, the organizer, has the PIN 1234.\n${base}/join/${code}`);

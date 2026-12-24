@@ -37,7 +37,7 @@ beforeAll(() => {
 afterAll(() => db().end());
 
 beforeEach(async () => {
-  const made = await createFamily({ family: "Testers", you: "Olive", others: ["Max", "Juno", "Theo", "Pat", "Robin"] });
+  const made = await createFamily({ family: "Testers", you: "Olive", pin: "1357", others: ["Max", "Juno", "Theo", "Pat", "Robin"] });
   code = made.code;
   const olive = (await whoIs(made.token))!;
   const { members } = await readState(olive);
@@ -97,7 +97,7 @@ describe("surprises stay surprises", () => {
   it("doesn't let families see each other", async () => {
     await wish("theo", ["theo"], "Private thing");
     const thing = (await item("theo", "Private thing"))!;
-    const other = await createFamily({ family: "Strangers", you: "Sam", others: [] });
+    const other = await createFamily({ family: "Strangers", you: "Sam", pin: "1357", others: [] });
     const sam = (await whoIs(other.token))!;
     expect((await readState(sam)).items).toEqual([]);
     await expect(act(sam, Action.parse({ type: "claim", itemId: thing.id, status: "committed" }))).rejects.toThrow(/not here/);
@@ -244,14 +244,53 @@ describe("getting in", () => {
 
   it("asks for the setup code when the site has one", async () => {
     process.env.SETUP_CODE = "open sesame";
-    await expect(createFamily({ family: "X", you: "Y", others: [] })).rejects.toThrow(/setup code/);
-    await createFamily({ family: "X", you: "Y", others: [], setupCode: "open sesame" });
+    await expect(createFamily({ family: "X", you: "Y", pin: "1357", others: [] })).rejects.toThrow(/setup code/);
+    await createFamily({ family: "X", you: "Y", pin: "1357", others: [], setupCode: "open sesame" });
     delete process.env.SETUP_CODE;
   });
 
   it("only stores links that are links", () => {
     const bad = { type: "addItems", kind: "wish", recipients: [crypto.randomUUID()], items: [{ title: "x", url: "javascript:alert(1)" }] };
     expect(Action.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("settings", () => {
+  it("asks organizers for a PIN whatever the family does", async () => {
+    await expect(doAs("olive", { type: "setPin", pin: null })).rejects.toThrow(/Organizers need/);
+    await doAs("olive", { type: "setOrganizer", memberId: id("pat"), on: true });
+    await expect(doAs("pat", { type: "addMember", name: "Kit" })).rejects.toThrow(/Set a PIN first/);
+    await doAs("pat", { type: "setPin", pin: "4821" });
+    await doAs("pat", { type: "addMember", name: "Kit" });
+    await expect(doAs("theo", { type: "requirePins", on: true })).rejects.toThrow(/organizer/);
+    await expect(doAs("theo", { type: "setOrganizer", memberId: id("theo"), on: true })).rejects.toThrow(/organizer/);
+  });
+
+  it("can ask it of everyone", async () => {
+    await wish("theo", ["theo"], "Before");
+    await doAs("olive", { type: "requirePins", on: true });
+    expect((await see("theo")).family.pinsRequired).toBe(true);
+    await expect(wish("theo", ["theo"], "After")).rejects.toThrow(/Set a PIN first/);
+    await doAs("theo", { type: "setPin", pin: "2222" });
+    await wish("theo", ["theo"], "After");
+    await expect(doAs("theo", { type: "setPin", pin: null })).rejects.toThrow(/Everyone here/);
+  });
+
+  it("always leaves someone in charge", async () => {
+    await expect(doAs("olive", { type: "setOrganizer", memberId: id("olive"), on: false })).rejects.toThrow(/has to be/);
+    await doAs("olive", { type: "setOrganizer", memberId: id("pat"), on: true });
+    await doAs("olive", { type: "setOrganizer", memberId: id("olive"), on: false });
+    await expect(doAs("olive", { type: "newInvite" })).rejects.toThrow(/organizer/);
+  });
+
+  it("puts out whoever was already in as them, when a PIN is set or cleared", async () => {
+    const enter = async (pin?: string) => (await enterAs(code, { memberId: id("theo"), pin })).token;
+    const [mine, peeker] = [await enter(), await enter()];
+    await act((await whoIs(mine))!, { type: "setPin", pin: "2222" });
+    expect(await whoIs(mine)).not.toBeNull();
+    expect(await whoIs(peeker)).toBeNull();
+    await doAs("olive", { type: "clearPin", memberId: id("theo") });
+    expect(await whoIs(mine)).toBeNull();
   });
 });
 
@@ -430,8 +469,8 @@ describe("several groups", () => {
   it("lets you be in several, but only one household", async () => {
     expect((await see("olive")).units.filter((u) => u.memberIds.includes(id("olive"))).map((u) => u.name)).toEqual(["Olive & Max", "Siblings"]);
     await expect(doAs("olive", { type: "saveUnit", unitId: sibs, name: "Siblings", household: true, memberIds: siblings() })).rejects.toThrow(/Olive is already in another household/);
-    await expect(doAs("max", { type: "saveUnit", unitId: sibs, name: "Siblings", household: false, memberIds: [...siblings(), id("max")] })).rejects.toThrow(/Only the organizer/);
-    await expect(doAs("max", { type: "removeUnit", unitId: sibs })).rejects.toThrow(/Only the organizer/);
+    await expect(doAs("max", { type: "saveUnit", unitId: sibs, name: "Siblings", household: false, memberIds: [...siblings(), id("max")] })).rejects.toThrow(/Only an organizer/);
+    await expect(doAs("max", { type: "removeUnit", unitId: sibs })).rejects.toThrow(/Only an organizer/);
   });
 
   it("shares a private idea with the group it was meant for, and not the other one", async () => {
@@ -699,7 +738,7 @@ describe("pictures people add", () => {
     expect((await item("juno", "Vase"))!.image).toBe(image);
     const key = image.split("/").pop()!;
     expect(await readUpload(who.juno, key)).toMatchObject({ type: "image/jpeg", data: jpeg });
-    const sam = (await whoIs((await createFamily({ family: "Strangers", you: "Sam", others: [] })).token))!;
+    const sam = (await whoIs((await createFamily({ family: "Strangers", you: "Sam", pin: "1357", others: [] })).token))!;
     await expect(readUpload(sam, key)).rejects.toThrow(/isn't here/);
     await expect(act(sam, Action.parse({ type: "addItems", kind: "wish", recipients: [sam.id], items: [{ title: "A", image }] }))).rejects.toThrow(/isn't here/);
     await expect(readUpload(sam, "nonsense")).rejects.toThrow(/isn't here/);

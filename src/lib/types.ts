@@ -81,7 +81,7 @@ export interface Room {
 export interface State {
   rev: number;
   me: string;
-  family: { name: string; inviteCode: string };
+  family: { name: string; inviteCode: string; pinsRequired: boolean };
   members: Member[];
   units: Unit[];
   items: Item[];

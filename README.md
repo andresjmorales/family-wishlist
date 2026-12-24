@@ -38,11 +38,22 @@ You need a Postgres database and somewhere to run Next.js. Both have free plans 
 
 ## How private is it?
 
-- The invite link is the key to the whole family, addresses included. Share it like a house key. The organizer can replace it at any time; people already in stay in.
-- Without a PIN, anyone with the link can open the app as you. That's fine for most families. Set one if yours has a peeker.
+- The invite link is the key to the whole family, addresses included. Share it like a house key. An organizer can replace it at any time; people already in stay in.
+- Without a PIN, anyone with the link can open the app as you. That's fine for most families. Set one if yours has a peeker, or have an organizer require them for everyone. Organizers always need one.
 - Whoever runs the site can read the database, chats included.
 - Notifications travel through Google's, Apple's, Mozilla's or Microsoft's push services, encrypted. When you add a link, the site visits that page to read its name, price and picture. Pictures load straight from the shop, which isn't told what page you're on. Pictures you add yourself are shrunk in your browser, which also drops details like where a photo was taken, and kept in your database.
 - This repository holds only code. Names, lists and addresses exist only in your database, and `.env` files are ignored by git.
+
+## If the only organizer forgets their PIN
+
+Another organizer can clear it from Settings, so it's worth having two. Otherwise, whoever runs the site can run this in the database's SQL editor, with the right names filled in:
+
+```sql
+update wishlist.members set pin_hash = null
+where name = 'Olive' and family_id = (select id from wishlist.families where name = 'The Juniper family');
+```
+
+They'll be asked for a new one when they next open the app.
 
 ## Run it locally
 

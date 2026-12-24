@@ -31,7 +31,7 @@ export async function whoIs(token: string | undefined): Promise<(Me & { name: st
     select m.id, m.family_id, m.name, f.name as family from wishlist.sessions s
     join wishlist.members m on m.id = s.member_id join wishlist.families f on f.id = m.family_id
     where s.token_hash = ${hashToken(token)} and m.archived_at is null`;
-  return m ? { id: m.id, familyId: m.family_id, name: m.name, family: m.family } : null;
+  return m ? { id: m.id, familyId: m.family_id, session: hashToken(token), name: m.name, family: m.family } : null;
 }
 
 async function startSession(tx: Tx, memberId: string): Promise<string> {
@@ -55,7 +55,7 @@ export async function insertMember(tx: Tx, familyId: string, name: string, organ
   return m.id;
 }
 
-export async function createFamily(input: { family: string; you: string; others: string[]; setupCode?: string }) {
+export async function createFamily(input: { family: string; you: string; pin: string; others: string[]; setupCode?: string }) {
   const required = process.env.SETUP_CODE;
   if (required && input.setupCode !== required) {
     throw new UserError("That setup code isn't right. Ask whoever runs this site.", 403);
@@ -64,9 +64,22 @@ export async function createFamily(input: { family: string; you: string; others:
     const code = newInviteCode();
     const [f] = await tx`insert into wishlist.families (name, invite_code) values (${input.family}, ${code}) returning id`;
     const id = await insertMember(tx, f.id, input.you, true);
+    await tx`update wishlist.members set pin_hash = ${hashPin(input.pin)} where id = ${id}`;
     for (const name of input.others) await insertMember(tx, f.id, name);
     return { token: await startSession(tx, id), code };
   });
+}
+
+/** The families whose links this device has opened, leaving out any that have stopped working. */
+export async function lookupFamilies(codes: string[]) {
+  if (!codes.length) return [];
+  const rows = await db()`select name, invite_code from wishlist.families where invite_code = any(${codes}::text[])`;
+  return codes.flatMap((c) => rows.filter((r) => r.invite_code === c).map((r) => ({ code: c, name: r.name as string })));
+}
+
+export async function inviteCodeOf(familyId: string): Promise<string> {
+  const [f] = await db()`select invite_code from wishlist.families where id = ${familyId}`;
+  return f.invite_code;
 }
 
 /** What someone holding the invite link sees before saying who they are. */
