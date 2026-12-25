@@ -6,10 +6,20 @@ import { useRef, useState } from "react";
 import { byId, current, forPath, label, sameSet } from "@/lib/people";
 import { EventPicker, Swatch, Swatches } from "./bits";
 import { signOut, switchPerson } from "./device";
-import type { Member } from "@/lib/types";
+import type { Member, State } from "@/lib/types";
 import { useFamily } from "./family";
 import { MemberForm, PinForm, PinGate } from "./person-forms";
 import { RoomView, roomTitle, unreadIn } from "./room";
+
+const TITLES: Record<string, string> = { "/plans": "Gift plans", "/store": "The store", "/chats": "Messages", "/people": "Family", "/settle": "Settle up", "/settings": "Settings", "/print": "Cards to hand over" };
+
+/** What the browser calls this page, in tabs and history. */
+function pageTitle(s: State, path: string): string {
+  const ids = path.startsWith("/for/") ? decodeURIComponent(path.slice(5)).split(".") : [];
+  const known = ids.length > 0 && ids.every((i) => current(s).some((m) => m.id === i));
+  const page = !known ? TITLES[path] : sameSet(ids, [s.me]) ? "Your wishlist" : `Gifts for ${label(s, ids)}`;
+  return `${page ?? s.family.name} - Hushlist`;
+}
 
 export function Frame({ children }: { children: React.ReactNode }) {
   const { s, dock, dockOpen, openRoom, closeRoom, pinned } = useFamily();
@@ -31,6 +41,7 @@ export function Frame({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={`app${dock ? " docked" : ""}${dockOpen ? " drawer" : ""}`}>
+      <title>{pageTitle(s, path)}</title>
       <nav className="rail" aria-label="Main">
         <div><Link href="/" className="family">{s.family.name}</Link><EventPicker /></div>
         <div>

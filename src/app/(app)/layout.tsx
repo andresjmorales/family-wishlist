@@ -11,9 +11,9 @@ import { readState } from "@/server/state";
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const [code, who] = await Promise.all([rememberedFamily(), me()]);
+  const code = await rememberedFamily();
   return {
-    ...(who && { title: `Hushlist - ${who.family}` }),
+    title: null, // Frame names each page
     ...(code && { manifest: `/open/${encodeURIComponent(code)}/manifest.webmanifest` }),
   };
 }
